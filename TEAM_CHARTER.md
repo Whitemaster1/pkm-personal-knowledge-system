@@ -29,11 +29,12 @@
 
 ## 三、模块员工标准作业流程（SOP）
 
-每次在某个模块对话开始优化或开发任务时，按以下 4 步执行：
+从 M2 起，项目采用 **“主管派工单 → 模块员工独立设计与实现 → 主管验收”** 的协作机制。每次在某个模块对话开始新需求或优化任务时，按以下 5 步执行：
 
-1. **读边界与契约**：阅读本文件（`TEAM_CHARTER.md`）、`docs/API_CONTRACTS.md` 与 `docs/MODULE_STATUS.md`，确认自己所属的文件范围和依赖接口。
-2. **最小化改动**：只修改本模块负责的文件，遵循“最小改动原则”，保持中文注释与已有接口风格一致。
-3. **本地验证**：
-   - 后端：`.\.venv\Scripts\python -m pytest`（至少跑通本模块及核心隔离测试，全量通过更佳）+ `manage.py check`。
+1. **读工单、边界与契约**：阅读对应的工单文件（如 `docs/tasks/M2_module2_notes.md`）、本文件（`TEAM_CHARTER.md`）、`docs/API_CONTRACTS.md` 与 `docs/MODULE_STATUS.md`，确认所属文件范围和依赖接口。
+2. **先定方案再编码**：先向用户输出简洁清晰的详细设计方案（模型/接口/组件与涉及文件清单），等用户确认后再动手修改代码。
+3. **最小化改动**：只修改本模块负责的文件，遵循“最小改动原则”，保持中文注释与已有接口风格一致；如须变更跨模块契约或全局配置，暂停并请用户回主管对话拍板。
+4. **本地验证**：
+   - 后端：`.\.venv\Scripts\python -m pytest`（全量通过）+ `manage.py check` + `manage.py makemigrations --check --dry-run`。
    - 前端：`npm run type-check` 和 `npm run build`。
-4. **结构化汇报**：列出修改了哪些文件、运行了哪些验证命令及实测结果，并更新 `docs/MODULE_STATUS.md` 中对应模块的状态记录。
+5. **结构化汇报与回主管验收**：列出修改了哪些文件、运行了哪些验证命令及实测结果，并提醒用户回到主管对话进行跨模块验收与统一更新 `docs/MODULE_STATUS.md` / `docs/API_CONTRACTS.md`。
