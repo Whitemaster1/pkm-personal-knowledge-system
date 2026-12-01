@@ -35,12 +35,15 @@
 | `GET /api/docs/` | 匿名 | Swagger UI | 已实现 (M0) |
 | `GET /api/redoc/` | 匿名 | ReDoc API 文档 | 已实现 (M0) |
 
-### 1. 用户认证与个人中心（模块 1 · M1 规划）
-- `POST /api/auth/register/`（注册后自动创建新手《上手指南》示例笔记）
-- `POST /api/auth/login/`（返回 `access` / `refresh`）
-- `POST /api/auth/refresh/`
-- `GET / PATCH /api/auth/me/`
-- `POST /api/auth/change-password/`
+### 1. 用户认证与个人中心（模块 1 · M1 已实现）
+
+| 方法与路径 | 鉴权 | 说明 | 状态 |
+|---|---|---|---|
+| `POST /api/auth/register/` | 匿名 | 注册并返回 `{access, refresh, user}`（自动补建 `UserProfile` 与新手笔记钩子） | 已实现 (M1) |
+| `POST /api/auth/login/` | 匿名 | 登录并返回 `{access, refresh, user}` | 已实现 (M1) |
+| `POST /api/auth/refresh/` | 匿名 | 使用 `refresh` 换取新的 `access`（支持轮换 `refresh`） | 已实现 (M1) |
+| `GET / PATCH /api/auth/me/` | JWT | 获取或更新 `{id, username, email, nickname, bio, auto_tag_on_save, date_joined}` | 已实现 (M1) |
+| `POST /api/auth/change-password/` | JWT | 校验原密码并更新密码 | 已实现 (M1) |
 
 ### 2. 笔记、分类、标签与附件（模块 2 · M2/M3/M5 规划）
 - `GET / POST /api/categories/`、`GET /api/categories/tree/`、`PATCH / DELETE /api/categories/{id}/`

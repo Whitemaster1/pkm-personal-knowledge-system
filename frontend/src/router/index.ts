@@ -1,16 +1,59 @@
 import { createRouter, createWebHistory } from "vue-router";
-import HomeView from "@/views/HomeView.vue";
+import { useAuthStore } from "@/stores/auth";
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     {
+      path: "/login",
+      name: "login",
+      component: () => import("@/views/LoginView.vue"),
+      meta: { guestOnly: true, title: "登录" },
+    },
+    {
+      path: "/register",
+      name: "register",
+      component: () => import("@/views/RegisterView.vue"),
+      meta: { guestOnly: true, title: "注册" },
+    },
+    {
       path: "/",
       name: "home",
-      component: HomeView,
-      meta: { title: "工作台" },
+      component: () => import("@/views/HomeView.vue"),
+      meta: { requiresAuth: true, title: "工作台" },
+    },
+    {
+      path: "/profile",
+      name: "profile",
+      component: () => import("@/views/ProfileView.vue"),
+      meta: { requiresAuth: true, title: "个人中心" },
     },
   ],
+});
+
+router.beforeEach(async (to) => {
+  const authStore = useAuthStore();
+
+  if (authStore.isAuthenticated && !authStore.user) {
+    try {
+      await authStore.fetchMe();
+    } catch {
+      authStore.logout();
+    }
+  }
+
+  if (to.meta.requiresAuth && !authStore.isAuthenticated) {
+    return {
+      name: "login",
+      query: { redirect: to.fullPath },
+    };
+  }
+
+  if (to.meta.guestOnly && authStore.isAuthenticated) {
+    return { name: "home" };
+  }
+
+  return true;
 });
 
 router.afterEach((to) => {

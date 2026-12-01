@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
-import { Refresh, Document, Connection, Cpu } from "@element-plus/icons-vue";
+import { useRouter } from "vue-router";
+import { Refresh, Document, Connection, Cpu, User, SwitchButton } from "@element-plus/icons-vue";
 import { useAppStore } from "@/stores/app";
+import { useAuthStore } from "@/stores/auth";
 
+const router = useRouter();
 const appStore = useAppStore();
+const authStore = useAuthStore();
 
 const milestones = [
   { code: "M0", name: "环境与工程骨架", done: true },
-  { code: "M1", name: "多用户认证与隔离", done: false },
+  { code: "M1", name: "多用户认证与隔离", done: true },
   { code: "M2", name: "笔记 / 分类 / 标签", done: false },
   { code: "M3", name: "双端编辑器与附件", done: false },
   { code: "M4", name: "全文搜索与知识图谱", done: false },
@@ -17,6 +21,11 @@ const milestones = [
   { code: "M8", name: "自动打标与混合 OCR 拍照", done: false },
   { code: "M9", name: "离线评测与 Docker 多环境", done: false },
 ];
+
+async function handleLogout() {
+  authStore.logout();
+  await router.push("/login");
+}
 
 onMounted(() => {
   appStore.loadHealth();
@@ -30,15 +39,23 @@ onMounted(() => {
         <span class="pkm-logo">PKM</span>
         <div>
           <h1>个人知识管理系统</h1>
-          <p class="pkm-sub">PC + 手机双端响应式 · M0 工程骨架已就绪</p>
+          <p class="pkm-sub">
+            欢迎回来，<strong>{{ authStore.displayName }}</strong> · PC + 手机双端响应式工作台
+          </p>
         </div>
       </div>
       <div class="pkm-actions">
         <el-button :icon="Refresh" :loading="appStore.healthLoading" @click="appStore.loadHealth">
           检测后端
         </el-button>
+        <el-button :icon="User" @click="router.push('/profile')">
+          个人中心
+        </el-button>
         <el-button type="primary" tag="a" href="/api/docs/" target="_blank">
           Swagger 文档
+        </el-button>
+        <el-button type="danger" plain :icon="SwitchButton" @click="handleLogout">
+          退出
         </el-button>
       </div>
     </header>
@@ -119,7 +136,7 @@ onMounted(() => {
           </div>
         </template>
         <p class="next-tip">
-          M0 已完成前后端分离骨架、配置分离、Swagger 文档与健康检查。接下来将进入 M1：用户注册/登录、JWT 自动刷新、多用户数据隔离与新手《上手指南》笔记生成。
+          M1 已完成多用户注册/登录、JWT 自动刷新、个人中心与密码修改。接下来将进入 M2：分类树、标签、笔记 CRUD、多用户数据隔离、新手《上手指南》笔记与双端工作台布局。
         </p>
       </el-card>
     </main>
@@ -179,6 +196,7 @@ onMounted(() => {
 
 .pkm-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -265,7 +283,8 @@ onMounted(() => {
   }
 
   .pkm-actions > * {
-    flex: 1;
+    flex: 1 1 45%;
+    margin-left: 0 !important;
   }
 }
 </style>
