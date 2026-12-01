@@ -50,17 +50,17 @@
 | `GET / PATCH /api/auth/me/` | JWT | 获取或更新 `{id, username, email, nickname, bio, auto_tag_on_save, date_joined}` | 已实现 (M1) |
 | `POST /api/auth/change-password/` | JWT | 校验原密码并更新密码 | 已实现 (M1) |
 
-### 2. 笔记、分类、标签与附件（模块 2 · M2 契约已定稿 / M3·M5 规划）
+### 2. 笔记、分类、标签与附件（模块 2 · M2 已实现 / M3·M5 规划）
 
 | 方法与路径 | 鉴权 | 说明 | 状态 |
 |---|---|---|---|
-| `GET / POST /api/categories/` | JWT | 分类列表（不分页）与新建，同用户同级按 `iexact` 唯一 | M2 契约已定稿 · 实现中 |
-| `GET /api/categories/tree/` | JWT | 单次查询内存组树（不分页），节点含 `note_count` 与 `children` | M2 契约已定稿 · 实现中 |
-| `PATCH / DELETE /api/categories/{id}/` | JWT | 更新/移动父级（防环+上限 10 层）；删除时笔记置空，含子分类默认 `400` 阻断，传 `?strategy=promote` 提升子分类（重名仍 `400`） | M2 契约已定稿 · 实现中 |
-| `GET / POST /api/tags/`、`PATCH / DELETE /api/tags/{id}/` | JWT | 标签列表（不分页）与增改删，同用户 `iexact` 唯一，跨用户可同名，`color` 默认 `#3B82F6` | M2 契约已定稿 · 实现中 |
-| `GET / POST /api/notes/` | JWT | 笔记分页列表（支持 `category`/`include_children`/`tag`/`is_favorite`/`ordering`）与新建 | M2 契约已定稿 · 实现中 |
-| `GET / PATCH / DELETE /api/notes/{id}/` | JWT | 详情与更新（返回只读 `category_detail`/`tags_detail`/`content_hash`；`PATCH` 支持 `expected_updated_at` 乐观锁，冲突返 `409 Conflict` + `server_note`；`DELETE` 软删除） | M2 契约已定稿 · 实现中 |
-| `POST /api/notes/{id}/favorite/` | JWT | 收藏切换（同时支持无参 Toggle 与传 `{"is_favorite": bool}`） | M2 契约已定稿 · 实现中 |
+| `GET / POST /api/categories/` | JWT | 分类列表（不分页）与新建，同用户同级按 `iexact` 唯一 | 已实现 (M2) |
+| `GET /api/categories/tree/` | JWT | 单次查询内存组树（不分页），节点含 `note_count` 与 `children` | 已实现 (M2) |
+| `PATCH / DELETE /api/categories/{id}/` | JWT | 更新/移动父级（防环+上限 10 层）；删除时笔记置空，含子分类默认 `400` 阻断，传 `?strategy=promote` 提升子分类（重名仍 `400`） | 已实现 (M2) |
+| `GET / POST /api/tags/`、`PATCH / DELETE /api/tags/{id}/` | JWT | 标签列表（不分页）与增改删，同用户 `iexact` 唯一，跨用户可同名，`color` 默认 `#3B82F6` | 已实现 (M2) |
+| `GET / POST /api/notes/` | JWT | 笔记分页列表（支持 `category`/`include_children`/`tag`/`is_favorite`/`ordering`）与新建 | 已实现 (M2) |
+| `GET / PATCH / DELETE /api/notes/{id}/` | JWT | 详情与更新（返回只读 `category_detail`/`tags_detail`/`content_hash`；`PATCH` 支持 `expected_updated_at` 乐观锁，冲突返 `409 Conflict` + `server_note`；`DELETE` 软删除） | 已实现 (M2) |
+| `POST /api/notes/{id}/favorite/` | JWT | 收藏切换（同时支持无参 Toggle 与传 `{"is_favorite": bool}`） | 已实现 (M2) |
 
 - 后续阶段规划（M3/M5）：
   - `GET /api/trash/`、`POST /api/trash/{id}/restore/`、`DELETE /api/trash/{id}/`、`DELETE /api/trash/empty/`（M5）

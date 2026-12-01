@@ -1,0 +1,700 @@
+import axios from "axios";
+import { computed, ref } from "vue";
+import { defineStore } from "pinia";
+import { ElMessage, ElMessageBox } from "element-plus";
+import {
+  createNoteApi,
+  deleteNoteApi,
+  extractApiError,
+  fetchNoteDetailApi,
+  fetchNotesApi,
+  isNoteConflictError,
+  toggleNoteFavoriteApi,
+  updateNoteApi,
+  type NoteConflictPayload,
+  type NoteDetail,
+  type NoteListItem,
+  type NoteOrdering,
+  type NoteQueryParams,
+} from "@/api/notes";
+import { useTaxonomyStore } from "./taxonomy";
+
+export type NoteFilterMode = "all" | "favorite" | "unclassified" | "category" | "tag";
+export type MobileTab = "nav" | "list" | "editor";
+
+export interface NoteDraft {
+  title: string;
+  content: string;
+  category: number | null;
+  tags: number[];
+}
+
+function createEmptyDraft(): NoteDraft {
+  return {
+    title: "",
+    content: "",
+    category: null,
+    tags: [],
+  };
+}
+
+/**
+ * 笔记列表、筛选分页、编辑器草稿、乐观锁冲突及双端状态管理仓库。
+ */
+export const useNotesStore = defineStore("notes", () => {
+  const taxonomyStore = useTaxonomyStore();
+
+  // 列表、筛选与分页状态
+  const notes = ref<NoteListItem[]>([]);
+  const total = ref(0);
+  const listLoading = ref(false);
+  const filterMode = ref<NoteFilterMode>("all");
+  const selectedCategoryId = ref<number | null>(null);
+  const selectedTagId = ref<number | null>(null);
+  const includeChildren = ref(false);
+  const ordering = ref<NoteOrdering>("-updated_at");
+  const page = ref(1);
+  const pageSize = ref(20);
+
+  // 当前编辑笔记与草稿状态
+  const activeNote = ref<NoteDetail | null>(null);
+  const detailLoading = ref(false);
+  const draft = ref<NoteDraft>(createEmptyDraft());
+  const saving = ref(false);
+  const creating = ref(false);
+  const deleting = ref(false);
+  const lastSavedAt = ref<string | null>(null);
+
+  // 409 乐观锁并发冲突弹窗状态
+  const conflictDialogVisible = ref(false);
+  const conflictData = ref<NoteConflictPayload | null>(null);
+
+  // 手机端单栏激活视图
+  const mobileTab = ref<MobileTab>("list");
+
+  // 并发竞态控制状态（非响应式内部变量）
+  let listRequestSeq = 0;
+  let detailRequestSeq = 0;
+  let selectIntentSeq = 0;
+  const pendingFavorites = new Map<number, Promise<void>>();
+  let activeSavePromise: Promise<boolean> | null = null;
+
+  /**
+   * 深度对比草稿四字段（title、content、category、排序后的 tags）与已加载服务端快照。
+   */
+  const isDirty = computed(() => {
+    const current = activeNote.value;
+    if (!current) return false;
+
+    if (draft.value.title !== current.title) return true;
+    if (draft.value.content !== current.content) return true;
+    if (draft.value.category !== current.category) return true;
+
+    const draftTags = [...draft.value.tags].sort((a, b) => a - b);
+    const serverTags = [...current.tags].sort((a, b) => a - b);
+    if (draftTags.length !== serverTags.length) return true;
+
+    for (let i = 0; i < draftTags.length; i += 1) {
+      if (draftTags[i] !== serverTags[i]) return true;
+    }
+    return false;
+  });
+
+  const canSave = computed(() => Boolean(activeNote.value) && !saving.value && isDirty.value);
+  const wordCount = computed(() => draft.value.content.length);
+
+  /**
+   * 将服务端笔记快照同步到本地草稿；传 null 时清空草稿。
+   */
+  function syncDraft(note: NoteDetail | null): void {
+    if (!note) {
+      draft.value = createEmptyDraft();
+      return;
+    }
+    draft.value = {
+      title: note.title,
+      content: note.content,
+      category: note.category,
+      tags: [...note.tags],
+    };
+  }
+
+  /**
+   * 按当前筛选条件、排序与分页参数组装查询参数。
+   */
+  function buildQueryParams(): NoteQueryParams {
+    const params: NoteQueryParams = {
+      ordering: ordering.value,
+      page: page.value,
+      page_size: pageSize.value,
+    };
+
+    if (filterMode.value === "favorite") {
+      params.is_favorite = true;
+    } else if (filterMode.value === "unclassified") {
+      params.category = "unclassified";
+    } else if (filterMode.value === "category" && selectedCategoryId.value !== null) {
+      params.category = selectedCategoryId.value;
+      params.include_children = includeChildren.value;
+    } else if (filterMode.value === "tag" && selectedTagId.value !== null) {
+      params.tag = selectedTagId.value;
+    }
+
+    return params;
+  }
+
+  /**
+   * 加载笔记分页列表，并在非首页结果为空时按总数一步回退到有效页（防乱序覆盖与跨多页空页死胡同）。
+   */
+  async function loadNotes(): Promise<void> {
+    const seq = ++listRequestSeq;
+    listLoading.value = true;
+    try {
+      const data = await fetchNotesApi(buildQueryParams());
+      if (seq !== listRequestSeq) return;
+
+      if (data.results.length === 0 && page.value > 1) {
+        const maxPage = Math.max(1, Math.ceil(data.count / pageSize.value));
+        page.value = Math.min(page.value - 1, maxPage);
+        await loadNotes();
+        return;
+      }
+
+      notes.value = data.results;
+      total.value = data.count;
+    } catch (err: unknown) {
+      if (seq !== listRequestSeq) return;
+      ElMessage.error(extractApiError(err, "加载笔记列表失败"));
+    } finally {
+      if (seq === listRequestSeq) {
+        listLoading.value = false;
+      }
+    }
+  }
+
+  async function applyFilter(
+    mode: NoteFilterMode,
+    targetId: number | null = null,
+  ): Promise<void> {
+    filterMode.value = mode;
+    selectedCategoryId.value = mode === "category" ? targetId : null;
+    selectedTagId.value = mode === "tag" ? targetId : null;
+    page.value = 1;
+    await loadNotes();
+  }
+
+  async function resetFilter(): Promise<void> {
+    await applyFilter("all");
+  }
+
+  async function setOrdering(nextOrdering: NoteOrdering): Promise<void> {
+    ordering.value = nextOrdering;
+    page.value = 1;
+    await loadNotes();
+  }
+
+  async function setIncludeChildren(enabled: boolean): Promise<void> {
+    includeChildren.value = enabled;
+    page.value = 1;
+    await loadNotes();
+  }
+
+  async function setPage(nextPage: number): Promise<void> {
+    page.value = Math.max(1, nextPage);
+    await loadNotes();
+  }
+
+  async function setPageSize(nextSize: number): Promise<void> {
+    pageSize.value = nextSize;
+    page.value = 1;
+    await loadNotes();
+  }
+
+  /**
+   * 全路径草稿保护三态弹窗：
+   * - 点击「保存并继续」-> 尝试保存，成功返回 true，失败或 409 返回 false；
+   * - 点击「放弃修改」（action === "cancel"）-> 丢弃本地草稿返回 true；
+   * - 点击关闭图标 / ESC（action === "close"）-> 保留草稿并返回 false 中止操作。
+   */
+  async function confirmDiscardOrSave(): Promise<boolean> {
+    if (!isDirty.value) return true;
+
+    try {
+      await ElMessageBox.confirm(
+        "当前笔记有未保存的修改，是否保存后再继续？",
+        "未保存提醒",
+        {
+          type: "warning",
+          confirmButtonText: "保存并继续",
+          cancelButtonText: "放弃修改",
+          distinguishCancelAndClose: true,
+          closeOnClickModal: false,
+        },
+      );
+      if (saving.value && activeSavePromise) {
+        const prevOk = await activeSavePromise;
+        if (!prevOk || conflictDialogVisible.value) {
+          return false;
+        }
+        if (!isDirty.value) {
+          return true;
+        }
+      }
+      return await saveActiveNote();
+    } catch (action: unknown) {
+      if (action === "cancel") {
+        syncDraft(activeNote.value);
+        return true;
+      }
+      return false;
+    }
+  }
+
+  /**
+   * 选中并加载单篇笔记详情（同篇非加载态直接保留当前草稿；切篇前触发草稿保护，确认后再递增详情序号避免取消弹窗污染飞行中保存）。
+   */
+  async function selectNote(id: number): Promise<boolean> {
+    if (activeNote.value?.id === id && !detailLoading.value) {
+      selectIntentSeq += 1;
+      return true;
+    }
+
+    const intentSeq = ++selectIntentSeq;
+
+    if (activeNote.value?.id !== id) {
+      const canProceed = await confirmDiscardOrSave();
+      if (!canProceed || intentSeq !== selectIntentSeq) {
+        return false;
+      }
+    }
+
+    const seq = ++detailRequestSeq;
+    detailLoading.value = true;
+    try {
+      const detail = await fetchNoteDetailApi(id);
+      if (seq !== detailRequestSeq) return false;
+
+      activeNote.value = detail;
+      syncDraft(detail);
+      lastSavedAt.value = detail.updated_at;
+      conflictDialogVisible.value = false;
+      conflictData.value = null;
+
+      // 同步列表缓存中对应卡片的展示元数据
+      const listItem = notes.value.find((item) => item.id === detail.id);
+      if (listItem) {
+        listItem.title = detail.title;
+        listItem.category = detail.category;
+        listItem.category_detail = detail.category_detail;
+        listItem.tags = [...detail.tags];
+        listItem.tags_detail = [...detail.tags_detail];
+        listItem.is_favorite = detail.is_favorite;
+        listItem.index_status = detail.index_status;
+        listItem.updated_at = detail.updated_at;
+      }
+      return true;
+    } catch (err: unknown) {
+      if (seq !== detailRequestSeq) return false;
+
+      if (axios.isAxiosError(err) && err.response?.status === 404) {
+        ElMessage.warning("该笔记不存在或已被删除");
+        if (activeNote.value?.id === id) {
+          activeNote.value = null;
+          syncDraft(null);
+        }
+        await loadNotes();
+      } else {
+        ElMessage.error(extractApiError(err, "加载笔记详情失败"));
+      }
+      return false;
+    } finally {
+      if (seq === detailRequestSeq) {
+        detailLoading.value = false;
+      }
+    }
+  }
+
+  /**
+   * 新建笔记（同步加锁防微任务间隙重入、未保存拦截，并根据当前筛选条件预填分类/标签/收藏）。
+   */
+  async function createNewNote(): Promise<boolean> {
+    if (creating.value || saving.value) return false;
+
+    creating.value = true;
+    try {
+      const intentSeq = ++selectIntentSeq;
+      const canProceed = await confirmDiscardOrSave();
+      if (!canProceed || intentSeq !== selectIntentSeq) return false;
+
+      const createSeq = ++detailRequestSeq;
+      // 新建请求接管详情态时立即终止前序详情骨架屏，避免创建失败后永久卡死 loading
+      detailLoading.value = false;
+
+      const payload: {
+        category?: number | null;
+        tags?: number[];
+        is_favorite?: boolean;
+      } = {};
+
+      if (filterMode.value === "category" && selectedCategoryId.value !== null) {
+        payload.category = selectedCategoryId.value;
+      } else if (filterMode.value === "tag" && selectedTagId.value !== null) {
+        payload.tags = [selectedTagId.value];
+      } else if (filterMode.value === "favorite") {
+        payload.is_favorite = true;
+      }
+
+      const created = await createNoteApi(payload);
+      if (createSeq !== detailRequestSeq) {
+        // 请求飞行期间用户已切换其他笔记或重置状态，仅刷新列表与统计，绝不覆盖当前编辑区
+        await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
+        return false;
+      }
+
+      activeNote.value = created;
+      syncDraft(created);
+      lastSavedAt.value = created.updated_at;
+      conflictDialogVisible.value = false;
+      conflictData.value = null;
+      page.value = 1;
+
+      await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
+      return true;
+    } catch (err: unknown) {
+      ElMessage.error(extractApiError(err, "新建笔记失败"));
+      return false;
+    } finally {
+      creating.value = false;
+    }
+  }
+
+  /**
+   * 保存当前编辑笔记（等待同笔记飞行中的收藏请求以避免假 409；必传 expected_updated_at；捕获 409 与 404）。
+   */
+  async function saveActiveNote(overrideUpdatedAt?: string): Promise<boolean> {
+    const initialNote = activeNote.value;
+    if (!initialNote || saving.value) return false;
+
+    const saveSeq = detailRequestSeq;
+    saving.value = true;
+    const executeSave = async (): Promise<boolean> => {
+      try {
+        const pendingFavorite = pendingFavorites.get(initialNote.id);
+        if (pendingFavorite) {
+          await pendingFavorite;
+        }
+
+        const current = activeNote.value;
+        if (!current || current.id !== initialNote.id || detailRequestSeq !== saveSeq) {
+          return false;
+        }
+
+        const updated = await updateNoteApi(current.id, {
+          title: draft.value.title,
+          content: draft.value.content,
+          category: draft.value.category,
+          tags: [...draft.value.tags],
+          expected_updated_at: overrideUpdatedAt ?? current.updated_at,
+        });
+
+        const stillSameContext =
+          activeNote.value?.id === current.id && detailRequestSeq === saveSeq;
+
+        if (stillSameContext) {
+          activeNote.value = updated;
+          syncDraft(updated);
+          lastSavedAt.value = updated.updated_at;
+          conflictDialogVisible.value = false;
+          conflictData.value = null;
+        }
+
+        await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
+        if (stillSameContext) {
+          ElMessage.success("已保存");
+        }
+        return stillSameContext;
+      } catch (err: unknown) {
+        const stillSameContext =
+          activeNote.value?.id === initialNote.id && detailRequestSeq === saveSeq;
+
+        if (isNoteConflictError(err)) {
+          if (stillSameContext) {
+            conflictData.value = err.response!.data;
+            conflictDialogVisible.value = true;
+          }
+          return false;
+        }
+        if (axios.isAxiosError(err) && err.response?.status === 404) {
+          if (stillSameContext) {
+            conflictDialogVisible.value = false;
+            conflictData.value = null;
+            activeNote.value = null;
+            syncDraft(null);
+            lastSavedAt.value = null;
+            if (mobileTab.value === "editor") {
+              mobileTab.value = "list";
+            }
+            ElMessage.warning("该笔记不存在或已被删除");
+          }
+          await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
+          return false;
+        }
+        ElMessage.error(extractApiError(err, "保存笔记失败"));
+        return false;
+      } finally {
+        saving.value = false;
+        activeSavePromise = null;
+      }
+    };
+
+    const run = executeSave();
+    activeSavePromise = run;
+    return run;
+  }
+
+  /**
+   * 暂不处理版本冲突，关闭弹窗并保留本地草稿继续编辑。
+   */
+  function dismissConflict(): void {
+    conflictDialogVisible.value = false;
+  }
+
+  /**
+   * 冲突解决分支 1：加载云端最新版本，放弃本地冲突修改。
+   */
+  async function resolveConflictUseServer(): Promise<void> {
+    if (!conflictData.value) return;
+    const serverNote = conflictData.value.server_note;
+    activeNote.value = serverNote;
+    syncDraft(serverNote);
+    lastSavedAt.value = serverNote.updated_at;
+    conflictDialogVisible.value = false;
+    conflictData.value = null;
+    await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
+    ElMessage.info("已加载云端最新版本");
+  }
+
+  /**
+   * 冲突解决分支 2：携带服务端最新版本号强制以本地草稿覆盖云端。
+   */
+  async function resolveConflictOverwrite(): Promise<boolean> {
+    if (!conflictData.value) return false;
+    return await saveActiveNote(conflictData.value.server_updated_at);
+  }
+
+  /**
+   * 切换收藏状态：按笔记 ID 互斥防重入并等待同笔记保存完成；
+   * 仅更新列表中对应项及 activeNote 的 is_favorite / updated_at，
+   * 不调用 syncDraft，绝不污染当前未保存的编辑器草稿，同时防止后续保存误撞 409。
+   */
+  async function toggleFavorite(id: number): Promise<void> {
+    const existing = pendingFavorites.get(id);
+    if (existing) {
+      return existing;
+    }
+
+    let task!: Promise<void>;
+    const run = async (): Promise<void> => {
+      try {
+        if (activeNote.value?.id === id && activeSavePromise) {
+          await activeSavePromise;
+        }
+
+        const res = await toggleNoteFavoriteApi(id);
+
+        const listItem = notes.value.find((item) => item.id === id);
+        if (listItem) {
+          listItem.is_favorite = res.is_favorite;
+          listItem.updated_at = res.updated_at;
+        }
+
+        if (activeNote.value?.id === id) {
+          activeNote.value.is_favorite = res.is_favorite;
+          activeNote.value.updated_at = res.updated_at;
+          lastSavedAt.value = res.updated_at;
+        }
+
+        if (filterMode.value === "favorite" && !res.is_favorite) {
+          await loadNotes();
+        }
+      } catch (err: unknown) {
+        ElMessage.error(extractApiError(err, "更新收藏状态失败"));
+      } finally {
+        if (pendingFavorites.get(id) === task) {
+          pendingFavorites.delete(id);
+        }
+      }
+    };
+
+    task = run();
+    pendingFavorites.set(id, task);
+    return task;
+  }
+
+  /**
+   * 软删除笔记：删除末页最后一条时主动回退 page - 1，并依赖 loadNotes 空页兜底。
+   */
+  async function softDeleteNote(id: number): Promise<boolean> {
+    if (deleting.value) return false;
+
+    deleting.value = true;
+    try {
+      await deleteNoteApi(id);
+
+      if (activeNote.value?.id === id) {
+        detailRequestSeq += 1;
+        detailLoading.value = false;
+        activeNote.value = null;
+        syncDraft(null);
+        lastSavedAt.value = null;
+        conflictDialogVisible.value = false;
+        conflictData.value = null;
+        if (mobileTab.value === "editor") {
+          mobileTab.value = "list";
+        }
+      }
+
+      if (notes.value.length <= 1 && page.value > 1) {
+        page.value -= 1;
+      }
+
+      await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
+      ElMessage.success("笔记已移入回收站");
+      return true;
+    } catch (err: unknown) {
+      ElMessage.error(extractApiError(err, "删除笔记失败"));
+      return false;
+    } finally {
+      deleting.value = false;
+    }
+  }
+
+  /**
+   * 分类删除后联动同步筛选条件、当前激活笔记及草稿分类字段。
+   */
+  async function syncAfterCategoryDeleted(deletedId: number): Promise<void> {
+    if (filterMode.value === "category" && selectedCategoryId.value === deletedId) {
+      filterMode.value = "all";
+      selectedCategoryId.value = null;
+      includeChildren.value = false;
+      page.value = 1;
+    }
+
+    if (activeNote.value?.category === deletedId) {
+      activeNote.value.category = null;
+      activeNote.value.category_detail = null;
+    }
+
+    if (draft.value.category === deletedId) {
+      draft.value.category = null;
+    }
+
+    await loadNotes();
+  }
+
+  /**
+   * 标签增删改后联动同步筛选条件、当前激活笔记与草稿中的标签引用。
+   */
+  async function syncAfterTagMutated(deletedTagId?: number): Promise<void> {
+    if (deletedTagId !== undefined) {
+      if (filterMode.value === "tag" && selectedTagId.value === deletedTagId) {
+        filterMode.value = "all";
+        selectedTagId.value = null;
+        page.value = 1;
+      }
+      if (activeNote.value) {
+        activeNote.value.tags = activeNote.value.tags.filter((tid) => tid !== deletedTagId);
+        activeNote.value.tags_detail = activeNote.value.tags_detail.filter(
+          (t) => t.id !== deletedTagId,
+        );
+      }
+      if (draft.value.tags.includes(deletedTagId)) {
+        draft.value.tags = draft.value.tags.filter((tid) => tid !== deletedTagId);
+      }
+    } else if (activeNote.value) {
+      // 标签重命名或变色时，同步刷新当前笔记展示的标签元信息
+      activeNote.value.tags_detail = activeNote.value.tags
+        .map((tid) => taxonomyStore.tagMap.get(tid))
+        .filter((t): t is NonNullable<typeof t> => Boolean(t))
+        .map((t) => ({ id: t.id, name: t.name, color: t.color }));
+    }
+
+    await loadNotes();
+  }
+
+  /**
+   * 登出时清空全部工作台笔记状态。
+   */
+  function resetState(): void {
+    listRequestSeq += 1;
+    detailRequestSeq += 1;
+    selectIntentSeq += 1;
+    pendingFavorites.clear();
+    activeSavePromise = null;
+    notes.value = [];
+    total.value = 0;
+    listLoading.value = false;
+    filterMode.value = "all";
+    selectedCategoryId.value = null;
+    selectedTagId.value = null;
+    includeChildren.value = false;
+    ordering.value = "-updated_at";
+    page.value = 1;
+    pageSize.value = 20;
+    activeNote.value = null;
+    detailLoading.value = false;
+    draft.value = createEmptyDraft();
+    saving.value = false;
+    creating.value = false;
+    deleting.value = false;
+    lastSavedAt.value = null;
+    conflictDialogVisible.value = false;
+    conflictData.value = null;
+    mobileTab.value = "list";
+  }
+
+  return {
+    notes,
+    total,
+    listLoading,
+    filterMode,
+    selectedCategoryId,
+    selectedTagId,
+    includeChildren,
+    ordering,
+    page,
+    pageSize,
+    activeNote,
+    detailLoading,
+    draft,
+    saving,
+    creating,
+    deleting,
+    lastSavedAt,
+    conflictDialogVisible,
+    conflictData,
+    mobileTab,
+    isDirty,
+    canSave,
+    wordCount,
+    loadNotes,
+    applyFilter,
+    resetFilter,
+    setOrdering,
+    setIncludeChildren,
+    setPage,
+    setPageSize,
+    confirmDiscardOrSave,
+    selectNote,
+    createNewNote,
+    saveActiveNote,
+    dismissConflict,
+    resolveConflictUseServer,
+    resolveConflictOverwrite,
+    toggleFavorite,
+    softDeleteNote,
+    syncAfterCategoryDeleted,
+    syncAfterTagMutated,
+    resetState,
+  };
+});
