@@ -1,0 +1,5 @@
+-r base.txt
+gunicorn>=23.0
+PyMySQL>=1.1
+cryptography>=43.0
+whitenoise>=6.8
