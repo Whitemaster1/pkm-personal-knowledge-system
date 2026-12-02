@@ -297,7 +297,7 @@ async function handleDelete(tag: TagItem) {
   border: 2px solid #ffffff;
   box-shadow: 0 0 0 1px #d1d5db;
   cursor: pointer;
-  transition: transform 0.15s, box-shadow 0.15s;
+  /* 复用全局 button 弹簧回弹与阴影过渡，避免局部 scoped transition 覆盖弹性曲线 */
 }
 
 .palette-swatch:hover {

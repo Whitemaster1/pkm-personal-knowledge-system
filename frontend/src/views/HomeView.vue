@@ -4,14 +4,13 @@ import { onBeforeRouteLeave, useRouter } from "vue-router";
 import type { CategoryTreeNode } from "@/api/categories";
 import CategoryFormDialog from "@/components/workbench/CategoryFormDialog.vue";
 import NoteEditorPanel from "@/components/workbench/NoteEditorPanel.vue";
-import NoteListPanel from "@/components/workbench/NoteListPanel.vue";
 import SidebarNav from "@/components/workbench/SidebarNav.vue";
 import SystemStatusDialog from "@/components/workbench/SystemStatusDialog.vue";
 import TagManagerDialog from "@/components/workbench/TagManagerDialog.vue";
 import WorkbenchLayout from "@/layouts/WorkbenchLayout.vue";
 import { useAppStore } from "@/stores/app";
 import { useAuthStore } from "@/stores/auth";
-import { useNotesStore, type MobileTab } from "@/stores/notes";
+import { useNotesStore } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 
 const router = useRouter();
@@ -21,7 +20,10 @@ const taxonomyStore = useTaxonomyStore();
 const notesStore = useNotesStore();
 
 const isMobile = ref(false);
+const sidebarCollapsed = ref(false);
+const mobileDrawerOpen = ref(false);
 let mediaQuery: MediaQueryList | null = null;
+let isUnmounted = false;
 
 // 弹窗状态
 const statusDialogVisible = ref(false);
@@ -60,6 +62,9 @@ const breadcrumb = computed(() => {
 
 function updateBreakpoint() {
   isMobile.value = mediaQuery ? mediaQuery.matches : window.innerWidth < 768;
+  if (!isMobile.value) {
+    mobileDrawerOpen.value = false;
+  }
 }
 
 function handleBeforeUnload(e: BeforeUnloadEvent) {
@@ -69,20 +74,37 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
   }
 }
 
+async function initWorkbench() {
+  await Promise.allSettled([
+    appStore.loadHealth(),
+    taxonomyStore.loadTaxonomy(),
+    notesStore.loadNotes(),
+  ]);
+
+  if (isUnmounted) return;
+
+  // 首次进入工作台若有笔记且尚未打开任何文档，默认加载第一篇
+  if (
+    notesStore.notes.length > 0 &&
+    !notesStore.activeNote &&
+    !notesStore.detailLoading &&
+    !notesStore.creating
+  ) {
+    await notesStore.selectNote(notesStore.notes[0].id);
+  }
+}
+
 onMounted(() => {
   mediaQuery = window.matchMedia("(max-width: 767px)");
   updateBreakpoint();
   mediaQuery.addEventListener("change", updateBreakpoint);
   window.addEventListener("beforeunload", handleBeforeUnload);
 
-  void Promise.allSettled([
-    appStore.loadHealth(),
-    taxonomyStore.loadTaxonomy(),
-    notesStore.loadNotes(),
-  ]);
+  void initWorkbench();
 });
 
 onUnmounted(() => {
+  isUnmounted = true;
   mediaQuery?.removeEventListener("change", updateBreakpoint);
   window.removeEventListener("beforeunload", handleBeforeUnload);
 });
@@ -92,18 +114,19 @@ onBeforeRouteLeave(async (_to, _from) => {
   return await notesStore.confirmDiscardOrSave();
 });
 
-async function handleSwitchMobileTab(nextTab: MobileTab) {
-  if (nextTab === notesStore.mobileTab) return;
-  if (notesStore.mobileTab === "editor" && notesStore.isDirty) {
-    const ok = await notesStore.confirmDiscardOrSave();
-    if (!ok) return;
+function handleToggleSidebar() {
+  if (isMobile.value) {
+    mobileDrawerOpen.value = !mobileDrawerOpen.value;
+  } else {
+    sidebarCollapsed.value = !sidebarCollapsed.value;
   }
-  notesStore.mobileTab = nextTab;
 }
 
-function handleSidebarSelectFilter() {
+function handleCollapseSidebar() {
   if (isMobile.value) {
-    notesStore.mobileTab = "list";
+    mobileDrawerOpen.value = false;
+  } else {
+    sidebarCollapsed.value = true;
   }
 }
 
@@ -142,22 +165,19 @@ async function handleTagChanged(deletedTagId?: number) {
 async function handleSelectNote(id: number) {
   const ok = await notesStore.selectNote(id);
   if (ok && isMobile.value) {
-    notesStore.mobileTab = "editor";
+    mobileDrawerOpen.value = false;
   }
 }
 
 async function handleCreateNote() {
   const ok = await notesStore.createNewNote();
   if (ok && isMobile.value) {
-    notesStore.mobileTab = "editor";
+    mobileDrawerOpen.value = false;
   }
 }
 
-async function handleBackToList() {
-  await handleSwitchMobileTab("list");
-}
-
 async function handleGoProfile() {
+  mobileDrawerOpen.value = false;
   await router.push("/profile");
 }
 
@@ -166,6 +186,7 @@ async function handleLogout() {
     const ok = await notesStore.confirmDiscardOrSave();
     if (!ok) return;
   }
+  mobileDrawerOpen.value = false;
   notesStore.resetState();
   taxonomyStore.resetState();
   authStore.logout();
@@ -175,31 +196,25 @@ async function handleLogout() {
 
 <template>
   <WorkbenchLayout
-    :mobile-tab="notesStore.mobileTab"
     :is-mobile="isMobile"
-    :is-dirty="notesStore.isDirty"
-    :breadcrumb="breadcrumb"
-    :display-name="authStore.displayName"
-    :health-status="healthStatus"
-    :health-loading="appStore.healthLoading"
-    @switch-tab="handleSwitchMobileTab"
-    @open-status="statusDialogVisible = true"
-    @go-profile="handleGoProfile"
-    @logout="handleLogout"
+    :sidebar-collapsed="sidebarCollapsed"
+    :mobile-drawer-open="mobileDrawerOpen"
+    @close-mobile-drawer="mobileDrawerOpen = false"
   >
     <template #sidebar>
       <SidebarNav
-        @select-filter="handleSidebarSelectFilter"
-        @open-category-dialog="handleOpenCategoryDialog"
-        @open-tag-manager="tagManagerVisible = true"
-      />
-    </template>
-
-    <template #list>
-      <NoteListPanel
-        :show-ai-status="showAiStatus"
+        :is-mobile="isMobile"
+        :display-name="authStore.displayName"
+        :health-status="healthStatus"
+        :health-loading="appStore.healthLoading"
         @select-note="handleSelectNote"
         @create-note="handleCreateNote"
+        @collapse-sidebar="handleCollapseSidebar"
+        @open-status="statusDialogVisible = true"
+        @go-profile="handleGoProfile"
+        @logout="handleLogout"
+        @open-category-dialog="handleOpenCategoryDialog"
+        @open-tag-manager="tagManagerVisible = true"
       />
     </template>
 
@@ -207,7 +222,9 @@ async function handleLogout() {
       <NoteEditorPanel
         :show-ai-status="showAiStatus"
         :is-mobile="isMobile"
-        @back-to-list="handleBackToList"
+        :sidebar-collapsed="sidebarCollapsed"
+        :breadcrumb="breadcrumb"
+        @toggle-sidebar="handleToggleSidebar"
         @create-note="handleCreateNote"
       />
     </template>

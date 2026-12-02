@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import {
-  ArrowLeft,
   Check,
   Delete,
+  Expand,
+  Fold,
+  Folder,
+  MoreFilled,
   Plus,
+  PriceTag,
   Star,
   StarFilled,
 } from "@element-plus/icons-vue";
@@ -13,18 +17,76 @@ import { formatDateTime, getIndexStatusMeta } from "@/api/notes";
 import { useNotesStore } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 
-defineProps<{
+const props = defineProps<{
   showAiStatus: boolean;
   isMobile: boolean;
+  sidebarCollapsed: boolean;
+  breadcrumb: string;
 }>();
 
 const emit = defineEmits<{
-  backToList: [];
+  toggleSidebar: [];
   createNote: [];
 }>();
 
 const notesStore = useNotesStore();
 const taxonomyStore = useTaxonomyStore();
+const titleRef = ref<HTMLTextAreaElement | null>(null);
+const bodyRef = ref<HTMLTextAreaElement | null>(null);
+let titleResizeObserver: ResizeObserver | null = null;
+
+function adjustTitleHeight() {
+  const el = titleRef.value;
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+function handleTitleInput(e: Event) {
+  const el = e.target as HTMLTextAreaElement;
+  if (/[\r\n]/.test(el.value)) {
+    // 标题不允许换行，清理粘贴带入的换行符
+    const sanitized = el.value.replace(/[\r\n]+/g, " ");
+    notesStore.draft.title = sanitized;
+    el.value = sanitized;
+  }
+  adjustTitleHeight();
+}
+
+function handleTitleEnter(e: KeyboardEvent) {
+  // 中文输入法（IME）拼字选词按 Enter 时不拦截，避免打断输入并误跳转焦点
+  if (e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  bodyRef.value?.focus();
+}
+
+watch(
+  () => notesStore.draft.title,
+  async () => {
+    await nextTick();
+    adjustTitleHeight();
+  },
+  { flush: "post" },
+);
+
+watch(
+  titleRef,
+  (el, _prev, onCleanup) => {
+    if (!el) return;
+    adjustTitleHeight();
+    if (typeof ResizeObserver !== "undefined") {
+      titleResizeObserver = new ResizeObserver(() => {
+        adjustTitleHeight();
+      });
+      titleResizeObserver.observe(el);
+      onCleanup(() => {
+        titleResizeObserver?.disconnect();
+        titleResizeObserver = null;
+      });
+    }
+  },
+  { flush: "post" },
+);
 
 const saveStatusText = computed(() => {
   if (notesStore.saving) return "正在保存...";
@@ -35,6 +97,16 @@ const saveStatusText = computed(() => {
 const activeIndexMeta = computed(() => {
   const status = notesStore.activeNote?.index_status ?? "pending";
   return getIndexStatusMeta(status);
+});
+
+const activeNoteTitle = computed(() => {
+  if (!notesStore.activeNote) return "";
+  return notesStore.draft.title.trim() || "无标题笔记";
+});
+
+const sidebarToggleTitle = computed(() => {
+  if (props.isMobile) return "展开侧栏";
+  return props.sidebarCollapsed ? "展开侧栏" : "收起侧栏";
 });
 
 function handleKeydown(e: KeyboardEvent) {
@@ -52,6 +124,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  titleResizeObserver?.disconnect();
+  titleResizeObserver = null;
   window.removeEventListener("keydown", handleKeydown);
 });
 
@@ -61,11 +135,11 @@ async function handleSoftDelete() {
 
   try {
     await ElMessageBox.confirm(
-      `确定删除笔记「${note.title || "无标题笔记"}」吗？删除后将移入回收站。`,
-      "删除笔记",
+      `确定将笔记「${note.title || "无标题笔记"}」移入回收站吗？`,
+      "移入回收站",
       {
         type: "warning",
-        confirmButtonText: "确认删除",
+        confirmButtonText: "移入回收站",
         cancelButtonText: "取消",
       },
     );
@@ -74,6 +148,12 @@ async function handleSoftDelete() {
   }
 
   await notesStore.softDeleteNote(note.id);
+}
+
+function handleMoreCommand(command: string) {
+  if (command === "trash") {
+    void handleSoftDelete();
+  }
 }
 
 function handleConflictVisibleChange(visible: boolean) {
@@ -85,12 +165,119 @@ function handleConflictVisibleChange(visible: boolean) {
 
 <template>
   <div class="editor-panel">
-    <div v-if="notesStore.detailLoading" class="editor-loading">
-      <el-skeleton :rows="7" animated />
+    <!-- 右侧极简轻量文档头栏 -->
+    <header class="doc-topbar">
+      <div class="topbar-left">
+        <button
+          type="button"
+          class="sidebar-toggle-btn"
+          :title="sidebarToggleTitle"
+          :aria-label="sidebarToggleTitle"
+          @click="emit('toggleSidebar')"
+        >
+          <el-icon>
+            <Expand v-if="isMobile || sidebarCollapsed" />
+            <Fold v-else />
+          </el-icon>
+        </button>
+
+        <nav class="doc-breadcrumb" aria-label="文档路径">
+          <span class="crumb-scope" :title="breadcrumb">{{ breadcrumb }}</span>
+          <template v-if="notesStore.activeNote">
+            <span class="crumb-sep">/</span>
+            <span class="crumb-title" :title="activeNoteTitle">{{ activeNoteTitle }}</span>
+          </template>
+        </nav>
+      </div>
+
+      <div v-if="notesStore.activeNote" class="topbar-right">
+        <span
+          class="save-state"
+          :class="{ 'is-dirty': notesStore.isDirty, 'is-saving': notesStore.saving }"
+        >
+          <span class="save-dot" />
+          <span>{{ saveStatusText }}</span>
+        </span>
+
+        <!-- 仅在 ai_configured === true 时展示 AI 索引处理状态 -->
+        <template v-if="showAiStatus">
+          <el-tooltip
+            v-if="notesStore.activeNote.index_status === 'failed'"
+            :content="notesStore.activeNote.index_error || '向量索引处理失败'"
+            placement="bottom"
+          >
+            <el-tag size="small" effect="light" :type="activeIndexMeta.tagType">
+              {{ activeIndexMeta.label }}
+            </el-tag>
+          </el-tooltip>
+          <el-tag v-else size="small" effect="light" :type="activeIndexMeta.tagType">
+            {{ activeIndexMeta.label }}
+          </el-tag>
+        </template>
+
+        <button
+          type="button"
+          class="topbar-icon-btn"
+          :class="{ 'is-fav': notesStore.activeNote.is_favorite }"
+          :title="notesStore.activeNote.is_favorite ? '取消收藏' : '收藏笔记'"
+          :aria-label="notesStore.activeNote.is_favorite ? '取消收藏' : '收藏笔记'"
+          @click="notesStore.toggleFavorite(notesStore.activeNote.id)"
+        >
+          <el-icon>
+            <StarFilled v-if="notesStore.activeNote.is_favorite" />
+            <Star v-else />
+          </el-icon>
+        </button>
+
+        <el-button
+          type="primary"
+          size="small"
+          class="doc-save-btn"
+          :icon="Check"
+          :loading="notesStore.saving"
+          :disabled="!notesStore.canSave"
+          @click="notesStore.saveActiveNote()"
+        >
+          保存
+        </el-button>
+
+        <el-dropdown trigger="click" placement="bottom-end" @command="handleMoreCommand">
+          <button
+            type="button"
+            class="topbar-icon-btn"
+            title="更多操作"
+            aria-label="更多操作"
+          >
+            <el-icon><MoreFilled /></el-icon>
+          </button>
+
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                command="trash"
+                :icon="Delete"
+                :disabled="notesStore.deleting"
+              >
+                <span class="trash-item-text">移入回收站</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
+    </header>
+
+    <!-- 加载骨架态 -->
+    <div v-if="notesStore.detailLoading" class="doc-canvas-scroll">
+      <div class="doc-sheet doc-loading-sheet">
+        <el-skeleton :rows="8" animated />
+      </div>
     </div>
 
-    <div v-else-if="!notesStore.activeNote" class="editor-empty">
-      <el-empty description="选择左侧笔记开始编辑，或创建一篇新笔记">
+    <!-- 空状态画布 -->
+    <div v-else-if="!notesStore.activeNote" class="doc-empty-wrap">
+      <div class="doc-empty-card">
+        <p class="empty-title">开始记录你的想法</p>
+        <p class="empty-desc">从左侧边栏选择一篇笔记，或直接创建新文档</p>
         <el-button
           type="primary"
           :icon="Plus"
@@ -99,140 +286,100 @@ function handleConflictVisibleChange(visible: boolean) {
         >
           新建笔记
         </el-button>
-      </el-empty>
+      </div>
     </div>
 
-    <template v-else>
-      <div class="editor-topbar">
-        <div class="topbar-left">
-          <el-button
-            v-if="isMobile"
-            link
-            :icon="ArrowLeft"
-            @click="emit('backToList')"
-          >
-            列表
-          </el-button>
-
-          <span class="save-state" :class="{ 'is-dirty': notesStore.isDirty }">
-            {{ saveStatusText }}
-          </span>
-
-          <template v-if="showAiStatus">
-            <el-tooltip
-              v-if="notesStore.activeNote.index_status === 'failed'"
-              :content="notesStore.activeNote.index_error || '向量索引处理失败'"
-              placement="bottom"
-            >
-              <el-tag size="small" :type="activeIndexMeta.tagType">
-                {{ activeIndexMeta.label }}
-              </el-tag>
-            </el-tooltip>
-            <el-tag v-else size="small" :type="activeIndexMeta.tagType">
-              {{ activeIndexMeta.label }}
-            </el-tag>
-          </template>
-        </div>
-
-        <div class="topbar-right">
-          <el-button
-            circle
-            size="small"
-            :title="notesStore.activeNote.is_favorite ? '取消收藏' : '收藏笔记'"
-            @click="notesStore.toggleFavorite(notesStore.activeNote.id)"
-          >
-            <el-icon :color="notesStore.activeNote.is_favorite ? '#f59e0b' : undefined">
-              <StarFilled v-if="notesStore.activeNote.is_favorite" />
-              <Star v-else />
-            </el-icon>
-          </el-button>
-
-          <el-button
-            type="primary"
-            size="small"
-            :icon="Check"
-            :loading="notesStore.saving"
-            :disabled="!notesStore.canSave"
-            @click="notesStore.saveActiveNote()"
-          >
-            保存
-          </el-button>
-
-          <el-button
-            type="danger"
-            plain
-            size="small"
-            :icon="Delete"
-            :loading="notesStore.deleting"
-            @click="handleSoftDelete"
-          >
-            删除
-          </el-button>
-        </div>
-      </div>
-
-      <div class="editor-meta">
-        <el-input
-          v-model="notesStore.draft.title"
-          maxlength="200"
-          placeholder="请输入笔记标题（留空将保存为“无标题笔记”）"
-          class="title-input"
-        />
-
-        <div class="meta-selectors">
-          <el-tree-select
-            v-model="notesStore.draft.category"
-            :data="taxonomyStore.categoryTree"
-            node-key="id"
-            :props="{ label: 'name', children: 'children' }"
-            :check-strictly="true"
-            :render-after-expand="false"
-            clearable
-            :value-on-clear="null"
-            placeholder="选择分类（未分类）"
-            class="category-select"
-          />
-
-          <el-select
-            v-model="notesStore.draft.tags"
-            multiple
-            filterable
-            collapse-tags
-            collapse-tags-tooltip
-            placeholder="选择标签"
-            class="tags-select"
-          >
-            <el-option
-              v-for="tag in taxonomyStore.tags"
-              :key="tag.id"
-              :label="tag.name"
-              :value="tag.id"
-            >
-              <span class="tag-option">
-                <span class="tag-dot" :style="{ backgroundColor: tag.color }" />
-                <span>{{ tag.name }}</span>
-              </span>
-            </el-option>
-          </el-select>
-        </div>
-      </div>
-
-      <div class="editor-body">
+    <!-- 居中超大沉浸文档画布 -->
+    <div v-else class="doc-canvas-scroll">
+      <div class="doc-sheet">
+        <!-- 无框大号标题输入（支持长标题自动折行） -->
         <textarea
-          v-model="notesStore.draft.content"
-          class="note-textarea"
-          placeholder="开始记录笔记正文（支持 Markdown 与 LaTeX 文本，M3 将升级所见即所得渲染）..."
+          ref="titleRef"
+          v-model="notesStore.draft.title"
+          rows="1"
+          maxlength="200"
+          placeholder="无标题笔记"
+          aria-label="笔记标题"
+          class="doc-title-input"
+          @input="handleTitleInput"
+          @keydown.enter="handleTitleEnter"
         />
-      </div>
 
-      <div class="editor-statusbar">
-        <span>{{ notesStore.wordCount }} 字符</span>
-        <span>
-          更新于 {{ formatDateTime(notesStore.activeNote.updated_at) }} · Ctrl/Cmd+S 保存
-        </span>
-      </div>
-    </template>
+        <!-- 弱化边框的分类与标签属性行 -->
+        <div class="doc-properties">
+          <div class="prop-row">
+            <span class="prop-label">
+              <el-icon><Folder /></el-icon>
+              <span>分类</span>
+            </span>
+            <div class="prop-control">
+              <el-tree-select
+                v-model="notesStore.draft.category"
+                :data="taxonomyStore.categoryTree"
+                node-key="id"
+                :props="{ label: 'name', children: 'children' }"
+                :check-strictly="true"
+                :render-after-expand="false"
+                clearable
+                :value-on-clear="null"
+                placeholder="未分类"
+                class="subtle-select category-select"
+              />
+            </div>
+          </div>
 
+          <div class="prop-row">
+            <span class="prop-label">
+              <el-icon><PriceTag /></el-icon>
+              <span>标签</span>
+            </span>
+            <div class="prop-control">
+              <el-select
+                v-model="notesStore.draft.tags"
+                multiple
+                filterable
+                collapse-tags
+                collapse-tags-tooltip
+                placeholder="添加标签"
+                class="subtle-select tags-select"
+              >
+                <el-option
+                  v-for="tag in taxonomyStore.tags"
+                  :key="tag.id"
+                  :label="tag.name"
+                  :value="tag.id"
+                >
+                  <span class="tag-option">
+                    <span class="tag-dot" :style="{ backgroundColor: tag.color }" />
+                    <span>{{ tag.name }}</span>
+                  </span>
+                </el-option>
+              </el-select>
+            </div>
+          </div>
+        </div>
+
+        <!-- 舒展易读正文区 -->
+        <div class="doc-body">
+          <textarea
+            ref="bodyRef"
+            v-model="notesStore.draft.content"
+            class="doc-textarea"
+            placeholder="输入正文内容（支持 Markdown 与 LaTeX 文本）..."
+            aria-label="笔记正文"
+          />
+        </div>
+
+        <div class="doc-footer-meta">
+          <span>{{ notesStore.wordCount }} 字符</span>
+          <span>
+            更新于 {{ formatDateTime(notesStore.activeNote.updated_at) }} · Ctrl/Cmd+S 保存
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 409 乐观锁并发冲突弹窗 -->
     <el-dialog
       :model-value="notesStore.conflictDialogVisible"
       title="版本冲突：笔记已被其他端修改"
@@ -317,35 +464,88 @@ function handleConflictVisibleChange(visible: boolean) {
   background-color: #ffffff;
 }
 
-.editor-loading {
-  padding: 24px;
-}
-
-.editor-empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-.editor-topbar {
+/* 极简轻量文档头栏 */
+.doc-topbar {
   flex-shrink: 0;
-  padding: 10px 16px;
-  border-bottom: 1px solid #e5e7eb;
+  height: 46px;
+  padding: 0 18px 0 14px;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  background-color: rgba(255, 255, 255, 0.94);
+  border-bottom: 1px solid rgba(55, 53, 47, 0.06);
 }
 
-.topbar-left,
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sidebar-toggle-btn,
+.topbar-icon-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #6b6a65;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.sidebar-toggle-btn:hover,
+.topbar-icon-btn:hover {
+  background-color: rgba(55, 53, 47, 0.06);
+  color: #2f2e2a;
+}
+
+.topbar-icon-btn.is-fav {
+  color: #f59e0b;
+}
+
+.doc-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: #787774;
+}
+
+.crumb-scope {
+  flex-shrink: 0;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb-sep {
+  color: #c7c5bf;
+  flex-shrink: 0;
+}
+
+.crumb-title {
+  color: #37352f;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .topbar-right {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .topbar-right :deep(.el-button + .el-button) {
@@ -353,39 +553,169 @@ function handleConflictVisibleChange(visible: boolean) {
 }
 
 .save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
-  color: #6b7280;
+  color: #9b9a97;
+}
+
+.save-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #d1d5db;
 }
 
 .save-state.is-dirty {
-  color: #d97706;
-  font-weight: 600;
+  color: #b45309;
+  font-weight: 500;
 }
 
-.editor-meta {
-  flex-shrink: 0;
-  padding: 12px 16px 10px;
-  border-bottom: 1px solid #f3f4f6;
+.save-state.is-dirty .save-dot {
+  background-color: #f59e0b;
 }
 
-.title-input :deep(.el-input__inner) {
-  font-size: 16px;
-  font-weight: 600;
+.save-state.is-saving .save-dot {
+  background-color: #3b82f6;
 }
 
-.meta-selectors {
+.doc-save-btn {
+  border-radius: 6px;
+}
+
+.trash-item-text {
+  color: #dc2626;
+}
+
+/* 空状态画布 */
+.doc-empty-wrap {
+  flex: 1;
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 10px;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: #ffffff;
 }
 
-.category-select {
-  flex: 1 1 180px;
+.doc-empty-card {
+  text-align: center;
+  max-width: 360px;
 }
 
-.tags-select {
-  flex: 2 1 220px;
+.empty-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #37352f;
+}
+
+.empty-desc {
+  margin: 0 0 20px;
+  font-size: 13px;
+  color: #8f8e88;
+}
+
+/* 居中超大沉浸文档画布 */
+.doc-canvas-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  background-color: #ffffff;
+}
+
+.doc-sheet {
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 40px 56px 24px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.doc-loading-sheet {
+  padding-top: 48px;
+}
+
+/* 无框大号标题输入 */
+.doc-title-input {
+  display: block;
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 0;
+  margin: 0 0 18px;
+  resize: none;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: #1f2329;
+  font-family: inherit;
+}
+
+.doc-title-input::placeholder {
+  color: #c9cdd4;
+}
+
+/* 弱化边框的分类与标签属性行 */
+.doc-properties {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid rgba(55, 53, 47, 0.08);
+}
+
+.prop-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.prop-label {
+  width: 68px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #8f8e88;
+}
+
+.prop-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.subtle-select {
+  width: 100%;
+}
+
+.subtle-select :deep(.el-select__wrapper) {
+  background-color: transparent;
+  box-shadow: 0 0 0 1px transparent inset;
+  border-radius: 6px;
+  padding: 2px 8px;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.subtle-select :deep(.el-select__wrapper:hover) {
+  background-color: rgba(55, 53, 47, 0.04);
+}
+
+.subtle-select :deep(.el-select__wrapper.is-focused) {
+  background-color: rgba(55, 53, 47, 0.04);
+  box-shadow: 0 0 0 1px rgba(55, 53, 47, 0.16) inset;
 }
 
 .tag-option {
@@ -400,42 +730,47 @@ function handleConflictVisibleChange(visible: boolean) {
   border-radius: 50%;
 }
 
-.editor-body {
+/* 舒展易读正文区 */
+.doc-body {
   flex: 1;
-  min-height: 0;
+  min-height: 320px;
   display: flex;
   flex-direction: column;
 }
 
-.note-textarea {
+.doc-textarea {
   flex: 1;
   width: 100%;
-  min-height: 0;
-  padding: 16px;
+  min-height: 320px;
+  padding: 4px 0 24px;
   border: none;
   outline: none;
   resize: none;
-  font-size: 14px;
-  line-height: 1.75;
-  color: #111827;
-  background-color: #ffffff;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC",
-    "Microsoft YaHei", monospace;
+  background-color: transparent;
+  font-size: 16px;
+  line-height: 1.8;
+  color: #2f3136;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 }
 
-.editor-statusbar {
+.doc-textarea::placeholder {
+  color: #bbbfc4;
+}
+
+.doc-footer-meta {
   flex-shrink: 0;
-  padding: 6px 16px;
-  border-top: 1px solid #e5e7eb;
-  background-color: #f9fafb;
+  padding-top: 12px;
+  border-top: 1px solid rgba(55, 53, 47, 0.06);
   font-size: 12px;
-  color: #6b7280;
+  color: #9b9a97;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
 }
 
+/* 409 冲突弹窗样式 */
 .conflict-alert {
   margin-bottom: 12px;
 }
@@ -501,16 +836,40 @@ function handleConflictVisibleChange(visible: boolean) {
 }
 
 @media (max-width: 767px) {
-  .editor-topbar {
-    padding: 8px 12px;
+  .doc-topbar {
+    padding: 0 10px;
+    gap: 8px;
   }
 
-  .editor-meta {
-    padding: 10px 12px 8px;
+  .topbar-right {
+    gap: 4px;
   }
 
-  .note-textarea {
-    padding: 12px;
+  .crumb-scope,
+  .crumb-sep {
+    display: none;
+  }
+
+  .save-state span:last-child {
+    display: none;
+  }
+
+  .doc-sheet {
+    padding: 20px 18px 20px;
+  }
+
+  .doc-title-input {
+    font-size: 24px;
+    margin-bottom: 14px;
+  }
+
+  .prop-label {
+    width: 56px;
+  }
+
+  .doc-textarea {
+    font-size: 15px;
+    line-height: 1.75;
   }
 
   .conflict-diff-grid {

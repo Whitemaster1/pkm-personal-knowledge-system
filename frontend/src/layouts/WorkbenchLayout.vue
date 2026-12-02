@@ -1,262 +1,137 @@
 <script setup lang="ts">
-import {
-  Document,
-  EditPen,
-  FolderOpened,
-  SwitchButton,
-  User,
-} from "@element-plus/icons-vue";
-import type { MobileTab } from "@/stores/notes";
-
 defineProps<{
-  mobileTab: MobileTab;
   isMobile: boolean;
-  isDirty: boolean;
-  breadcrumb: string;
-  displayName: string;
-  healthStatus: "ok" | "degraded" | "error" | "unknown";
-  healthLoading?: boolean;
+  sidebarCollapsed: boolean;
+  mobileDrawerOpen: boolean;
 }>();
 
 defineEmits<{
-  switchTab: [tab: MobileTab];
-  openStatus: [];
-  goProfile: [];
-  logout: [];
+  closeMobileDrawer: [];
 }>();
 </script>
 
 <template>
-  <div class="wb-shell">
-    <header class="wb-header">
-      <div class="wb-header-left">
-        <span class="wb-logo">PKM</span>
-        <span class="wb-brand-title">工作台</span>
-        <span class="wb-sep">/</span>
-        <span class="wb-breadcrumb" :title="breadcrumb">{{ breadcrumb }}</span>
-      </div>
+  <div
+    class="wb-shell"
+    :class="{
+      'is-mobile': isMobile,
+      'is-sidebar-collapsed': !isMobile && sidebarCollapsed,
+    }"
+  >
+    <!-- 手机端抽屉遮罩层 -->
+    <transition name="wb-fade">
+      <div
+        v-if="isMobile && mobileDrawerOpen"
+        class="wb-drawer-backdrop"
+        aria-hidden="true"
+        @click="$emit('closeMobileDrawer')"
+      />
+    </transition>
 
-      <div class="wb-header-actions">
-        <el-button
-          size="small"
-          :loading="healthLoading"
-          title="系统运行状态"
-          @click="$emit('openStatus')"
-        >
-          <span class="status-dot" :class="'is-' + healthStatus" />
-          <span class="btn-text">状态</span>
-        </el-button>
-
-        <el-button
-          size="small"
-          tag="a"
-          href="/api/docs/"
-          target="_blank"
-          rel="noopener noreferrer"
-          :icon="Document"
-          title="Swagger API 文档"
-        >
-          <span class="btn-text">API 文档</span>
-        </el-button>
-
-        <el-button
-          size="small"
-          :icon="User"
-          :title="displayName"
-          @click="$emit('goProfile')"
-        >
-          <span class="btn-text">{{ displayName }}</span>
-        </el-button>
-
-        <el-button
-          size="small"
-          type="danger"
-          plain
-          :icon="SwitchButton"
-          title="退出登录"
-          @click="$emit('logout')"
-        >
-          <span class="btn-text">退出</span>
-        </el-button>
-      </div>
-    </header>
-
-    <div class="wb-body">
-      <aside v-show="!isMobile || mobileTab === 'nav'" class="wb-sidebar">
+    <!-- 左侧边栏：PC 端可折叠，手机端为滑出抽屉 -->
+    <aside
+      class="wb-sidebar"
+      :class="{
+        'is-collapsed': !isMobile && sidebarCollapsed,
+        'is-mobile-drawer': isMobile,
+        'is-open': isMobile && mobileDrawerOpen,
+      }"
+      :aria-hidden="isMobile ? !mobileDrawerOpen : sidebarCollapsed"
+      :inert="isMobile ? !mobileDrawerOpen : sidebarCollapsed"
+    >
+      <div class="wb-sidebar-inner">
         <slot name="sidebar" />
-      </aside>
+      </div>
+    </aside>
 
-      <section v-show="!isMobile || mobileTab === 'list'" class="wb-list">
-        <slot name="list" />
-      </section>
-
-      <main v-show="!isMobile || mobileTab === 'editor'" class="wb-editor">
-        <slot name="editor" />
-      </main>
-    </div>
-
-    <nav v-if="isMobile" class="wb-bottom-nav" aria-label="移动端主导航">
-      <button
-        type="button"
-        class="wb-nav-btn"
-        :class="{ 'is-active': mobileTab === 'nav' }"
-        @click="$emit('switchTab', 'nav')"
-      >
-        <el-icon><FolderOpened /></el-icon>
-        <span>目录</span>
-      </button>
-
-      <button
-        type="button"
-        class="wb-nav-btn"
-        :class="{ 'is-active': mobileTab === 'list' }"
-        @click="$emit('switchTab', 'list')"
-      >
-        <el-icon><Document /></el-icon>
-        <span>笔记</span>
-      </button>
-
-      <button
-        type="button"
-        class="wb-nav-btn"
-        :class="{ 'is-active': mobileTab === 'editor' }"
-        @click="$emit('switchTab', 'editor')"
-      >
-        <span class="nav-icon-wrap">
-          <el-icon><EditPen /></el-icon>
-          <span v-if="isDirty" class="dirty-dot" title="有未保存修改" />
-        </span>
-        <span>编辑</span>
-      </button>
-    </nav>
+    <!-- 右侧居中沉浸文档画布 -->
+    <main class="wb-canvas">
+      <slot name="editor" />
+    </main>
   </div>
 </template>
 
 <style scoped>
 .wb-shell {
+  position: relative;
   height: 100vh;
   height: 100dvh;
   display: flex;
-  flex-direction: column;
   overflow: hidden;
-  background-color: #f3f4f6;
-}
-
-.wb-header {
-  height: 52px;
-  flex-shrink: 0;
-  padding: 0 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   background-color: #ffffff;
-  border-bottom: 1px solid #e5e7eb;
-}
-
-.wb-header-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.wb-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border-radius: 7px;
-  background-color: #2563eb;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-}
-
-.wb-brand-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #111827;
-  flex-shrink: 0;
-}
-
-.wb-sep {
-  color: #d1d5db;
-  flex-shrink: 0;
-}
-
-.wb-breadcrumb {
-  font-size: 13px;
-  color: #4b5563;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.wb-header-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
-}
-
-.status-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 6px;
-  background-color: #9ca3af;
-}
-
-.status-dot.is-ok {
-  background-color: #10b981;
-}
-
-.status-dot.is-degraded {
-  background-color: #f59e0b;
-}
-
-.status-dot.is-error {
-  background-color: #ef4444;
-}
-
-.wb-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  overflow: hidden;
 }
 
 .wb-sidebar {
-  width: 250px;
+  width: 276px;
   flex-shrink: 0;
   height: 100%;
-  overflow-y: auto;
-  background-color: #ffffff;
-  border-right: 1px solid #e5e7eb;
+  overflow: hidden;
+  background-color: #f7f7f5;
+  border-right: 1px solid rgba(55, 53, 47, 0.08);
+  transition:
+    width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease;
 }
 
-.wb-list {
-  width: 320px;
-  flex-shrink: 0;
+.wb-sidebar-inner {
+  width: 276px;
   height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: #f9fafb;
-  border-right: 1px solid #e5e7eb;
 }
 
-.wb-editor {
+.wb-sidebar.is-collapsed {
+  width: 0;
+  border-right-width: 0;
+  border-right-color: transparent;
+}
+
+/* 手机端滑出抽屉式侧栏 */
+.wb-sidebar.is-mobile-drawer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 1000;
+  width: min(304px, 84vw);
+  max-width: 100vw;
+  transform: translateX(-100%);
+  border-right: 1px solid rgba(55, 53, 47, 0.08);
+  box-shadow: none;
+  transition:
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.26s ease;
+}
+
+.wb-sidebar.is-mobile-drawer .wb-sidebar-inner {
+  width: 100%;
+}
+
+.wb-sidebar.is-mobile-drawer.is-open {
+  transform: translateX(0);
+  box-shadow: 0 14px 40px rgba(15, 23, 42, 0.14);
+}
+
+.wb-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background-color: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(1px);
+}
+
+.wb-fade-enter-active,
+.wb-fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.wb-fade-enter-from,
+.wb-fade-leave-to {
+  opacity: 0;
+}
+
+.wb-canvas {
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -267,80 +142,11 @@ defineEmits<{
   background-color: #ffffff;
 }
 
-.wb-bottom-nav {
-  height: 56px;
-  flex-shrink: 0;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  background-color: #ffffff;
-  border-top: 1px solid #e5e7eb;
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
-.wb-nav-btn {
-  border: none;
-  background: transparent;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  font-size: 12px;
-  color: #6b7280;
-  cursor: pointer;
-  padding: 4px 0;
-}
-
-.wb-nav-btn.is-active {
-  color: #2563eb;
-  font-weight: 600;
-}
-
-.nav-icon-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.dirty-dot {
-  position: absolute;
-  top: -2px;
-  right: -5px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background-color: #ef4444;
-}
-
-@media (max-width: 767px) {
-  .wb-header {
-    padding: 0 10px;
-    gap: 6px;
-  }
-
-  .wb-brand-title,
-  .wb-sep {
-    display: none;
-  }
-
-  .wb-header-actions {
-    gap: 6px;
-  }
-
-  .wb-header-actions .btn-text {
-    display: none;
-  }
-
-  .status-dot {
-    margin-right: 0;
-  }
-
+@media (prefers-reduced-motion: reduce) {
   .wb-sidebar,
-  .wb-list,
-  .wb-editor {
-    width: 100%;
-    border-right: none;
+  .wb-fade-enter-active,
+  .wb-fade-leave-active {
+    transition-duration: 0.01ms !important;
   }
 }
 </style>
