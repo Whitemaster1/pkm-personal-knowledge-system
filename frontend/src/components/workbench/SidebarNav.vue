@@ -689,16 +689,21 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 10px 8px 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 .nav-section {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding: 8px;
+  border-radius: 12px;
+  background-color: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(55, 53, 47, 0.05);
 }
 
 .section-header {
@@ -735,7 +740,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: 9px;
   font-size: 13px;
   color: #37352f;
   cursor: pointer;
@@ -770,7 +775,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 
 .sidebar-scroll :deep(.el-tree-node__content) {
   height: 30px;
-  border-radius: 6px;
+  border-radius: 9px;
   background-color: transparent;
 }
 
@@ -871,8 +876,6 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 
 /* 当前视角极简文档列表 */
 .doc-list-section {
-  padding-top: 12px;
-  border-top: 1px solid rgba(55, 53, 47, 0.08);
   gap: 6px;
 }
 
@@ -927,7 +930,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 .sidebar-ordering-select :deep(.el-select__wrapper) {
   background-color: rgba(55, 53, 47, 0.04);
   box-shadow: none;
-  border-radius: 6px;
+  border-radius: 9px;
   min-height: 24px;
   padding: 0 8px;
   font-size: 12px;
@@ -951,7 +954,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: 6px;
+  border-radius: 9px;
   padding-right: 4px;
   transition: background-color 0.15s;
 }

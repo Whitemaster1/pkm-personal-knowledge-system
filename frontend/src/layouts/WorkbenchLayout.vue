@@ -57,7 +57,15 @@ defineEmits<{
   height: 100vh;
   height: 100dvh;
   display: flex;
+  padding: 10px;
+  gap: 10px;
   overflow: hidden;
+  background-color: #f0f2f5;
+}
+
+.wb-shell.is-mobile {
+  padding: 0;
+  gap: 0;
   background-color: #ffffff;
 }
 
@@ -67,9 +75,13 @@ defineEmits<{
   height: 100%;
   overflow: hidden;
   background-color: #f7f7f5;
-  border-right: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: 16px;
+  border: 1px solid rgba(55, 53, 47, 0.08);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
   transition:
     width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-right 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
     border-color 0.2s ease;
 }
 
@@ -83,8 +95,11 @@ defineEmits<{
 
 .wb-sidebar.is-collapsed {
   width: 0;
-  border-right-width: 0;
-  border-right-color: transparent;
+  margin-right: -10px;
+  opacity: 0;
+  border-width: 0;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 /* 手机端滑出抽屉式侧栏 */
@@ -96,7 +111,10 @@ defineEmits<{
   z-index: 1000;
   width: min(304px, 84vw);
   max-width: 100vw;
+  margin-right: 0;
+  border-radius: 0 18px 18px 0;
   transform: translateX(-100%);
+  border: none;
   border-right: 1px solid rgba(55, 53, 47, 0.08);
   box-shadow: none;
   transition:
@@ -118,7 +136,7 @@ defineEmits<{
   inset: 0;
   z-index: 999;
   background-color: rgba(15, 23, 42, 0.32);
-  backdrop-filter: blur(1px);
+  backdrop-filter: blur(2px);
 }
 
 .wb-fade-enter-active,
@@ -140,6 +158,15 @@ defineEmits<{
   flex-direction: column;
   overflow: hidden;
   background-color: #ffffff;
+  border-radius: 16px;
+  border: 1px solid rgba(55, 53, 47, 0.07);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+}
+
+.wb-shell.is-mobile .wb-canvas {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

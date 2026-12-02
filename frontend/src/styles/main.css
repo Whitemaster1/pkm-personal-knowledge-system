@@ -68,3 +68,48 @@ button[aria-disabled="true"]:active,
     transform: none !important;
   }
 }
+
+/* 全站区块与浮层柔和圆弧风格统一 */
+.el-dialog,
+.el-message-box {
+  border-radius: 16px !important;
+  overflow: hidden;
+}
+
+.el-drawer {
+  border-radius: 18px 0 0 18px !important;
+  overflow: hidden;
+}
+
+.el-dropdown__popper .el-dropdown-menu,
+.el-select__popper.el-popper {
+  border-radius: 12px !important;
+  overflow: hidden;
+}
+
+.el-card {
+  border-radius: 14px !important;
+}
+
+.el-button:not(.is-circle):not(.is-round) {
+  border-radius: 10px;
+}
+
+/* 细圆角柔和滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(55, 53, 47, 0.16);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(55, 53, 47, 0.28);
+}

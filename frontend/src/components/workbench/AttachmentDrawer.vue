@@ -543,7 +543,7 @@ async function handleDelete(item: AttachmentItem) {
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 10px;
+  border-radius: 14px;
   border: 1px dashed rgba(55, 53, 47, 0.22);
   background-color: #fafaf9;
   cursor: pointer;
@@ -594,6 +594,7 @@ async function handleDelete(item: AttachmentItem) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding-right: 2px;
 }
 
@@ -635,7 +636,7 @@ async function handleDelete(item: AttachmentItem) {
   align-items: flex-start;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid rgba(55, 53, 47, 0.08);
   background-color: #ffffff;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;

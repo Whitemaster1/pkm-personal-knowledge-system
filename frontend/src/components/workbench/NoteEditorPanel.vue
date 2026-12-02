@@ -654,6 +654,7 @@ function handleConflictVisibleChange(visible: boolean) {
             preview-theme="github"
             :code-style-reverse="false"
             :preview="editorPreview"
+            :scroll-auto="false"
             :no-prettier="true"
             :no-mermaid="true"
             :no-echarts="true"
@@ -926,7 +927,7 @@ function handleConflictVisibleChange(visible: boolean) {
 }
 
 .doc-save-btn {
-  border-radius: 6px;
+  border-radius: 10px;
 }
 
 .trash-item-text {
@@ -945,7 +946,11 @@ function handleConflictVisibleChange(visible: boolean) {
 
 .doc-empty-card {
   text-align: center;
-  max-width: 360px;
+  max-width: 380px;
+  padding: 32px 28px;
+  border-radius: 18px;
+  background-color: #fafaf9;
+  border: 1px solid rgba(55, 53, 47, 0.06);
 }
 
 .empty-title {
@@ -961,11 +966,12 @@ function handleConflictVisibleChange(visible: boolean) {
   color: #8f8e88;
 }
 
-/* 居中超大沉浸文档画布 */
+/* 居中超大沉浸文档画布：桌面端外层锁定不滚动，将滚动严格隔离到正文与预览各自区块内 */
 .doc-canvas-scroll {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   background-color: #ffffff;
@@ -973,19 +979,21 @@ function handleConflictVisibleChange(visible: boolean) {
 
 .doc-sheet {
   width: 100%;
-  max-width: 800px;
+  max-width: 820px;
   margin: 0 auto;
-  padding: 40px 56px 24px;
+  padding: 24px 44px 16px;
   flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  min-height: 100%;
   transition: max-width 0.24s ease, padding 0.24s ease;
 }
 
 .doc-sheet.is-split-preview {
-  max-width: 1120px;
-  padding: 32px 40px 24px;
+  max-width: 1160px;
+  padding: 20px 36px 14px;
 }
 
 .doc-loading-sheet {
@@ -994,14 +1002,15 @@ function handleConflictVisibleChange(visible: boolean) {
 
 /* 温和本地草稿恢复提示横幅 */
 .draft-recovery-banner {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
   padding: 10px 14px;
-  margin-bottom: 18px;
-  border-radius: 8px;
+  margin-bottom: 14px;
+  border-radius: 12px;
   background-color: #fffbeb;
   border: 1px solid rgba(217, 119, 6, 0.24);
   color: #92400e;
@@ -1045,17 +1054,18 @@ function handleConflictVisibleChange(visible: boolean) {
 
 /* 无框大号标题输入 */
 .doc-title-input {
+  flex-shrink: 0;
   display: block;
   width: 100%;
   border: none;
   outline: none;
   background: transparent;
   padding: 0;
-  margin: 0 0 18px;
+  margin: 0 0 12px;
   resize: none;
   overflow: hidden;
   overflow-wrap: break-word;
-  font-size: 32px;
+  font-size: 30px;
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: -0.015em;
@@ -1069,11 +1079,12 @@ function handleConflictVisibleChange(visible: boolean) {
 
 /* 弱化边框的分类与标签属性行 */
 .doc-properties {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 16px;
-  margin-bottom: 20px;
+  gap: 4px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
   border-bottom: 1px solid rgba(55, 53, 47, 0.08);
 }
 
@@ -1106,8 +1117,8 @@ function handleConflictVisibleChange(visible: boolean) {
 .subtle-select :deep(.el-select__wrapper) {
   background-color: transparent;
   box-shadow: 0 0 0 1px transparent inset;
-  border-radius: 6px;
-  padding: 2px 8px;
+  border-radius: 10px;
+  padding: 2px 10px;
   transition: background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
@@ -1135,7 +1146,8 @@ function handleConflictVisibleChange(visible: boolean) {
 /* 极简文档正文编辑器区 */
 .doc-body {
   flex: 1;
-  min-height: 440px;
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -1158,9 +1170,11 @@ function handleConflictVisibleChange(visible: boolean) {
   isolation: isolate;
   flex: 1;
   width: 100%;
-  min-height: 440px;
-  height: clamp(440px, 64vh, 840px);
-  border: none;
+  min-height: 0;
+  height: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(55, 53, 47, 0.08);
   --md-bk-color: #ffffff;
   --md-bk-color-outstand: #f7f7f5;
   --md-bk-hover-color: rgba(55, 53, 47, 0.05);
@@ -1174,13 +1188,17 @@ function handleConflictVisibleChange(visible: boolean) {
   z-index: 1;
 }
 
+.doc-md-editor :deep(.md-editor-code) {
+  border-radius: 12px;
+}
+
 .doc-md-editor :deep(.md-editor-toolbar-wrapper) {
-  padding: 2px 0;
+  padding: 4px 8px;
   border-bottom: 1px solid rgba(55, 53, 47, 0.06);
 }
 
 .doc-md-editor :deep(.md-editor-toolbar-item) {
-  border-radius: 5px;
+  border-radius: 8px;
 }
 
 .doc-md-editor :deep(.cm-editor) {
@@ -1189,11 +1207,13 @@ function handleConflictVisibleChange(visible: boolean) {
 }
 
 .doc-md-editor :deep(.cm-scroller) {
-  padding: 8px 0 24px;
+  padding: 10px 8px 24px;
+  overscroll-behavior: contain;
 }
 
 .doc-md-editor :deep(.md-editor-preview-wrapper) {
-  padding: 12px 20px 24px;
+  padding: 14px 22px 24px;
+  overscroll-behavior: contain;
 }
 
 .doc-md-editor :deep(.md-editor-preview) {
@@ -1309,15 +1329,23 @@ function handleConflictVisibleChange(visible: boolean) {
     display: none;
   }
 
+  .doc-canvas-scroll {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
   .doc-sheet,
   .doc-sheet.is-split-preview {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
     max-width: 100%;
-    padding: 20px 14px 20px;
+    padding: 16px 14px 20px;
   }
 
   .doc-title-input {
     font-size: 24px;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }
 
   .prop-label {
@@ -1325,12 +1353,14 @@ function handleConflictVisibleChange(visible: boolean) {
   }
 
   .doc-body {
+    flex: 1 0 auto;
     min-height: 360px;
   }
 
   .doc-md-editor {
     min-height: 360px;
     height: clamp(360px, 58vh, 680px);
+    border-radius: 12px;
   }
 
   /* 移动端样式兜底：即使短暂处于分屏态也转为纵向适配，严禁左右 50%/50% 挤压 */
