@@ -50,7 +50,7 @@
 | `GET / PATCH /api/auth/me/` | JWT | 获取或更新 `{id, username, email, nickname, bio, auto_tag_on_save, date_joined}` | 已实现 (M1) |
 | `POST /api/auth/change-password/` | JWT | 校验原密码并更新密码 | 已实现 (M1) |
 
-### 2. 笔记、分类、标签与附件（模块 2 · M2/M3 已实现 · M5 规划）
+### 2. 笔记、分类、标签、附件、回收站与版本历史（模块 2 · M2/M3 已实现 · M5 进行中）
 
 | 方法与路径 | 鉴权 | 说明 | 状态 |
 |---|---|---|---|
@@ -63,9 +63,34 @@
 | `POST /api/notes/{id}/favorite/` | JWT | 收藏切换（同时支持无参 Toggle 与传 `{"is_favorite": bool}`） | 已实现 (M2) |
 | `GET / POST / DELETE /api/attachments/` | JWT | 附件分页列表（支持 `?note=`、`?is_image=`）、上传（`multipart/form-data`，≤10MB，扩展名/Pillow 验真，禁止 SVG/HTML/脚本，绑定归属笔记）与删除（`transaction.on_commit` 清理磁盘文件） | 已实现 (M3) |
 
-- 后续阶段规划（M5）：
-  - `GET /api/trash/`、`POST /api/trash/{id}/restore/`、`DELETE /api/trash/{id}/`、`DELETE /api/trash/empty/`（M5）
-  - `GET /api/notes/{id}/versions/`、`GET /api/notes/{id}/versions/{vid}/`、`POST /api/notes/{id}/versions/{vid}/restore/`（M5）
+- **回收站接口（模块 2 · M5 进行中）**（JWT，严格限定 `owner=request.user` 且 `is_deleted=True`，访问他人或未删除笔记统一返回 `404`）：
+  - `GET /api/trash/`：回收站分页列表（`StandardPagination`），按 `-deleted_at, -id` 倒序返回 `{id, title, excerpt, category_detail, tags_detail, is_favorite, deleted_at, days_remaining, updated_at}`（默认保留期 `TRASH_RETENTION_DAYS = 30`，`days_remaining` 最小为 `0`）。
+  - `POST /api/trash/{id}/restore/`：恢复软删除笔记（置 `is_deleted=False, deleted_at=None`），自动联动双链 `sync_note_links` 与 `resolve_dangling_links`，返回恢复后的完整 `NoteDetailSerializer`（`200 OK`）。
+  - `DELETE /api/trash/{id}/`：彻底物理删除单篇软删除笔记（级联清理 `NoteVersion` 与出链 `NoteLink`，关联 `Attachment.note` 遵循 `SET_NULL` 保留），返回 `204 No Content`。
+  - `DELETE /api/trash/empty/`：清空当前用户回收站内全部已软删除笔记，返回 `200 OK` 及 `{"deleted_count": N}`。
+- **版本历史接口（模块 2 · M5 进行中）**（JWT，严格限定 `owner=request.user` 且 `is_deleted=False`，访问他人或已软删除笔记统一返回 `404`）：
+  - `GET /api/notes/{id}/versions/`：返回该笔记的历史版本列表（不分页，按 `-version_number` 倒序，单篇最多保留 `NOTE_MAX_VERSIONS = 50` 条），每项结构 `{id, version_number, title, content_hash, change_summary, created_at}`。
+  - `GET /api/notes/{id}/versions/{vid}/`：返回指定快照完整内容及与当前正文的对比结果（方向：`old` 为该历史版本，`new` 为当前最新正文，后端基于 `difflib.SequenceMatcher` 生成纯文本行级 diff）：
+    ```json
+    {
+      "id": 101,
+      "note_id": 12,
+      "version_number": 3,
+      "title": "历史标题",
+      "content": "历史 Markdown 正文",
+      "content_hash": "...",
+      "change_summary": "内容更新",
+      "created_at": "2026-12-02T09:00:00Z",
+      "current_title": "当前标题",
+      "diff_lines": [
+        {"type": "equal", "text": "未变化行", "old_line": 1, "new_line": 1},
+        {"type": "delete", "text": "历史版本该行", "old_line": 2, "new_line": null},
+        {"type": "insert", "text": "当前版本该行", "old_line": null, "new_line": 2}
+      ],
+      "diff_stats": {"added": 1, "removed": 1}
+    }
+    ```
+  - `POST /api/notes/{id}/versions/{vid}/restore/`：回滚至指定版本；在事务行锁内若当前状态与最新快照不一致则先保存「回滚前自动备份」快照，随后写回目标版本的 `title` 与 `content` 并新增一条 `从版本 v{N} 恢复` 快照，同步触发双链解绑/重建，返回更新后的完整 `NoteDetailSerializer`（`200 OK`）。
 
 ### 3. 搜索、双向链接与知识图谱（模块 3 · M4 已实现）
 
