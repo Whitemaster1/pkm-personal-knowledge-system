@@ -12,6 +12,7 @@ import {
   toggleNoteFavoriteApi,
   updateNoteApi,
   type NoteConflictPayload,
+  type NoteCreatePayload,
   type NoteDetail,
   type NoteListItem,
   type NoteOrdering,
@@ -39,6 +40,10 @@ export interface NoteDraft {
   content: string;
   category: number | null;
   tags: number[];
+}
+
+export interface CreateNoteOptions extends NoteCreatePayload {
+  inheritFilter?: boolean;
 }
 
 function createEmptyDraft(): NoteDraft {
@@ -523,41 +528,49 @@ export const useNotesStore = defineStore("notes", () => {
   }
 
   /**
-   * 新建笔记（仅在新建中或手动保存中提前拦截；若静默自动保存飞行中则交由 confirmDiscardOrSave 等待处理，并同步校验并发切换意图）。
+   * 创建新笔记并选中打开（支持显式指定 title/content/category/tags/is_favorite；
+   * 默认不继承当前侧栏筛选上下文，避免双链一键新建误带入收藏或无关标签）。
    */
-  async function createNewNote(): Promise<boolean> {
-    if (creating.value || (saving.value && !autoSaving.value)) return false;
+  async function createNote(options: CreateNoteOptions = {}): Promise<NoteDetail | null> {
+    if (creating.value || (saving.value && !autoSaving.value)) return null;
 
     creating.value = true;
     cancelAutoSave();
     try {
       const intentSeq = ++selectIntentSeq;
       const canProceed = await confirmDiscardOrSave();
-      if (!canProceed || intentSeq !== selectIntentSeq) return false;
+      if (!canProceed || intentSeq !== selectIntentSeq) return null;
 
       const createSeq = ++detailRequestSeq;
       // 新建请求接管详情态时立即终止前序详情骨架屏，避免创建失败后永久卡死 loading
       detailLoading.value = false;
 
-      const payload: {
-        category?: number | null;
-        tags?: number[];
-        is_favorite?: boolean;
-      } = {};
+      const { inheritFilter = false, ...explicitPayload } = options;
+      const payload: NoteCreatePayload = { ...explicitPayload };
 
-      if (filterMode.value === "category" && selectedCategoryId.value !== null) {
-        payload.category = selectedCategoryId.value;
-      } else if (filterMode.value === "tag" && selectedTagId.value !== null) {
-        payload.tags = [selectedTagId.value];
-      } else if (filterMode.value === "favorite") {
-        payload.is_favorite = true;
+      if (inheritFilter) {
+        if (
+          payload.category === undefined &&
+          filterMode.value === "category" &&
+          selectedCategoryId.value !== null
+        ) {
+          payload.category = selectedCategoryId.value;
+        } else if (
+          payload.tags === undefined &&
+          filterMode.value === "tag" &&
+          selectedTagId.value !== null
+        ) {
+          payload.tags = [selectedTagId.value];
+        } else if (payload.is_favorite === undefined && filterMode.value === "favorite") {
+          payload.is_favorite = true;
+        }
       }
 
       const created = await createNoteApi(payload);
       if (createSeq !== detailRequestSeq) {
         // 请求飞行期间用户已切换其他笔记或重置状态，仅刷新列表与统计，绝不覆盖当前编辑区
         await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
-        return false;
+        return null;
       }
 
       cancelLocalDraftTimer();
@@ -572,13 +585,20 @@ export const useNotesStore = defineStore("notes", () => {
       page.value = 1;
 
       await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
-      return true;
+      return created;
     } catch (err: unknown) {
       ElMessage.error(extractApiError(err, "新建笔记失败"));
-      return false;
+      return null;
     } finally {
       creating.value = false;
     }
+  }
+
+  /**
+   * 侧栏/工作台快捷新建笔记（保持向后兼容，默认继承当前侧栏筛选条件）。
+   */
+  async function createNewNote(): Promise<boolean> {
+    return Boolean(await createNote({ inheritFilter: true }));
   }
 
   /**
@@ -999,6 +1019,7 @@ export const useNotesStore = defineStore("notes", () => {
     setPageSize,
     confirmDiscardOrSave,
     selectNote,
+    createNote,
     createNewNote,
     saveActiveNote,
     applyRecoveryDraft,

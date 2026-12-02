@@ -9,7 +9,7 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from rest_framework.generics import get_object_or_404
+from rest_framework.generics import GenericAPIView, get_object_or_404
 from rest_framework.response import Response
 
 from apps.common.pagination import StandardPagination
@@ -19,12 +19,19 @@ from apps.notes.models import Category, Note, Tag
 from apps.notes.serializers import (
     CategorySerializer,
     CategoryTreeNodeSerializer,
+    NoteBacklinksResponseSerializer,
     NoteDetailSerializer,
     NoteFavoriteResponseSerializer,
     NoteFavoriteSerializer,
+    NoteGraphResponseSerializer,
     NoteListSerializer,
+    NoteSearchResultSerializer,
+    NoteTitleItemSerializer,
     TagSerializer,
 )
+from apps.notes.services.graph import get_knowledge_graph, get_note_backlinks
+from apps.notes.services.links import unbind_target_links
+from apps.notes.services.search import build_search_results, search_notes_queryset
 
 
 class CategoryViewSet(OwnerScopedViewSet):
@@ -220,6 +227,10 @@ class NoteViewSet(OwnerScopedViewSet):
             return NoteListSerializer
         if self.action == "favorite":
             return NoteFavoriteSerializer
+        if self.action == "titles":
+            return NoteTitleItemSerializer
+        if self.action == "backlinks":
+            return NoteBacklinksResponseSerializer
         return NoteDetailSerializer
 
     def get_queryset(self):
@@ -294,11 +305,30 @@ class NoteViewSet(OwnerScopedViewSet):
 
         return Response(serializer.data)
 
+    def destroy(self, request, *args, **kwargs):
+        """在事务单表行锁内执行软删除，防止与并发更新或重复删除产生竞态。"""
+        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
+        lookup_pk = self.kwargs[lookup_url_kwarg]
+
+        with transaction.atomic():
+            locked_note = get_object_or_404(
+                Note.objects.select_for_update(),
+                pk=lookup_pk,
+                owner=request.user,
+                is_deleted=False,
+            )
+            self.check_object_permissions(request, locked_note)
+            self.perform_destroy(locked_note)
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
     def perform_destroy(self, instance: Note) -> None:
-        """执行软删除，仅更新软删除相关字段，不修改内容哈希与索引状态。"""
-        instance.is_deleted = True
-        instance.deleted_at = timezone.now()
-        instance.save(update_fields=["is_deleted", "deleted_at", "updated_at"])
+        """执行软删除并解绑指向该笔记的双链，不修改内容哈希与索引状态。"""
+        with transaction.atomic():
+            instance.is_deleted = True
+            instance.deleted_at = timezone.now()
+            instance.save(update_fields=["is_deleted", "deleted_at", "updated_at"])
+            unbind_target_links(instance)
 
     @extend_schema(
         summary="切换或设置笔记收藏状态",
@@ -336,3 +366,166 @@ class NoteViewSet(OwnerScopedViewSet):
             },
             status=status.HTTP_200_OK,
         )
+
+    @extend_schema(
+        summary="获取笔记标题联想列表",
+        parameters=[
+            OpenApiParameter(
+                name="q",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="按标题模糊过滤关键词（最多返回 50 条）",
+            )
+        ],
+        responses={200: NoteTitleItemSerializer(many=True)},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="titles",
+        pagination_class=None,
+        filter_backends=(),
+    )
+    def titles(self, request):
+        """轻量返回当前用户未删除笔记的 {id, title} 列表，供编辑器 [[ 联想使用。"""
+        q = (request.query_params.get("q") or "").strip()
+        qs = Note.objects.filter(owner=request.user, is_deleted=False)
+        if q:
+            qs = qs.filter(title__icontains=q)
+        rows = list(qs.order_by("-updated_at", "-id").values("id", "title")[:50])
+        return Response(rows, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="获取笔记反向链接与出链",
+        responses={200: NoteBacklinksResponseSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="backlinks",
+        pagination_class=None,
+        filter_backends=(),
+    )
+    def backlinks(self, request, pk=None):
+        """返回当前用户活跃笔记的反向链接与出链详情。"""
+        data = get_note_backlinks(request.user, pk)
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class NoteSearchView(GenericAPIView):
+    """全文搜索接口：标题优先加权、多维筛选、安全高亮与标准分页。"""
+
+    serializer_class = NoteSearchResultSerializer
+    pagination_class = StandardPagination
+    filter_backends = ()
+
+    def get_queryset(self):
+        """防御 Schema 生成期访问，仅返回空基准查询集。"""
+        return Note.objects.none()
+
+    @extend_schema(
+        summary="全文搜索笔记",
+        parameters=[
+            OpenApiParameter(
+                name="q",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="搜索关键词（支持空格分词）",
+            ),
+            OpenApiParameter(
+                name="category",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="分类 ID 或 unclassified/null/0",
+            ),
+            OpenApiParameter(
+                name="include_children",
+                type=OpenApiTypes.BOOL,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="是否包含子分类笔记（true/false）",
+            ),
+            OpenApiParameter(
+                name="tag",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="标签 ID",
+            ),
+            OpenApiParameter(
+                name="is_favorite",
+                type=OpenApiTypes.BOOL,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="是否仅筛选收藏笔记（true/false）",
+            ),
+            OpenApiParameter(
+                name="page",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="页码",
+            ),
+            OpenApiParameter(
+                name="page_size",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="每页条数（最大 100）",
+            ),
+        ],
+        responses={200: NoteSearchResultSerializer(many=True)},
+    )
+    def get(self, request):
+        """执行全文搜索并返回标准分页与 XSS 安全高亮结果。"""
+        qs, terms = search_notes_queryset(request, request.query_params)
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            results = build_search_results(list(page), terms)
+            return self.get_paginated_response(results)
+        results = build_search_results(list(qs), terms)
+        return Response(results, status=status.HTTP_200_OK)
+
+
+class NoteGraphView(GenericAPIView):
+    """知识图谱聚合接口：返回当前用户活跃笔记节点与去重无自环双链边。"""
+
+    serializer_class = NoteGraphResponseSerializer
+    pagination_class = None
+    filter_backends = ()
+
+    def get_queryset(self):
+        """防御 Schema 生成期访问，仅返回空基准查询集。"""
+        return Note.objects.none()
+
+    @extend_schema(
+        summary="获取知识图谱数据",
+        parameters=[
+            OpenApiParameter(
+                name="category",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="按分类筛选子图（分类 ID 或 unclassified/null/0）",
+            ),
+            OpenApiParameter(
+                name="include_isolated",
+                type=OpenApiTypes.BOOL,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="是否包含孤立节点（默认 true）",
+            ),
+        ],
+        responses={200: NoteGraphResponseSerializer},
+    )
+    def get(self, request):
+        """返回知识图谱节点与边集合。"""
+        data = get_knowledge_graph(
+            request.user,
+            category_raw=request.query_params.get("category"),
+            include_isolated_raw=request.query_params.get("include_isolated"),
+        )
+        return Response(data, status=status.HTTP_200_OK)

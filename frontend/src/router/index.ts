@@ -23,6 +23,18 @@ const router = createRouter({
       meta: { requiresAuth: true, title: "工作台" },
     },
     {
+      path: "/search",
+      name: "search",
+      component: () => import("@/views/SearchView.vue"),
+      meta: { requiresAuth: true, title: "全文搜索" },
+    },
+    {
+      path: "/graph",
+      name: "graph",
+      component: () => import("@/views/GraphView.vue"),
+      meta: { requiresAuth: true, title: "知识图谱" },
+    },
+    {
       path: "/profile",
       name: "profile",
       component: () => import("@/views/ProfileView.vue"),

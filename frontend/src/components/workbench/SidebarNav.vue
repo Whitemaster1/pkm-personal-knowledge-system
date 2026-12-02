@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type ElTree } from "element-plus";
 import {
   ArrowDown,
@@ -15,6 +16,8 @@ import {
   Notebook,
   Plus,
   PriceTag,
+  Search,
+  Share,
   Star,
   StarFilled,
   SwitchButton,
@@ -29,7 +32,7 @@ import {
 import { useNotesStore, type NoteFilterMode } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 
-defineProps<{
+const props = defineProps<{
   isMobile: boolean;
   displayName: string;
   healthStatus: "ok" | "degraded" | "error" | "unknown";
@@ -54,17 +57,26 @@ const emit = defineEmits<{
   openTagManager: [];
 }>();
 
+const route = useRoute();
+const router = useRouter();
 const taxonomyStore = useTaxonomyStore();
 const notesStore = useNotesStore();
 
 const treeRef = ref<InstanceType<typeof ElTree> | null>(null);
+const isHomeRoute = computed(() => route.name === "home");
 
 watch(
-  () => [notesStore.filterMode, notesStore.selectedCategoryId, taxonomyStore.categoryTree] as const,
-  async ([mode, catId]) => {
+  () =>
+    [
+      route.name,
+      notesStore.filterMode,
+      notesStore.selectedCategoryId,
+      taxonomyStore.categoryTree,
+    ] as const,
+  async ([routeName, mode, catId]) => {
     await nextTick();
     if (!treeRef.value) return;
-    if (mode === "category" && catId !== null) {
+    if (routeName === "home" && mode === "category" && catId !== null) {
       treeRef.value.setCurrentKey(catId);
     } else {
       treeRef.value.setCurrentKey(undefined);
@@ -120,6 +132,20 @@ async function handleNodeClick(data: CategoryTreeNode) {
 async function handleSelectTag(tagId: number) {
   await notesStore.applyFilter("tag", tagId);
   emit("selectFilter");
+}
+
+async function handleResetFilter() {
+  await notesStore.resetFilter();
+  emit("selectFilter");
+}
+
+async function handleGoPage(targetName: "search" | "graph") {
+  // 仅在手机端收起抽屉，避免 PC 端误触发折叠状态
+  if (props.isMobile) {
+    emit("collapseSidebar");
+  }
+  if (route.name === targetName) return;
+  await router.push({ name: targetName });
 }
 
 function handlePageChange(nextPage: number) {
@@ -270,7 +296,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
         <button
           type="button"
           class="quick-item"
-          :class="{ 'is-active': notesStore.filterMode === 'all' }"
+          :class="{ 'is-active': isHomeRoute && notesStore.filterMode === 'all' }"
           @click="handleQuickFilter('all')"
         >
           <el-icon class="item-icon"><Notebook /></el-icon>
@@ -280,7 +306,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
         <button
           type="button"
           class="quick-item"
-          :class="{ 'is-active': notesStore.filterMode === 'favorite' }"
+          :class="{ 'is-active': isHomeRoute && notesStore.filterMode === 'favorite' }"
           @click="handleQuickFilter('favorite')"
         >
           <el-icon class="item-icon"><Star /></el-icon>
@@ -290,11 +316,38 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
         <button
           type="button"
           class="quick-item"
-          :class="{ 'is-active': notesStore.filterMode === 'unclassified' }"
+          :class="{ 'is-active': isHomeRoute && notesStore.filterMode === 'unclassified' }"
           @click="handleQuickFilter('unclassified')"
         >
           <el-icon class="item-icon"><Files /></el-icon>
           <span>未分类</span>
+        </button>
+      </section>
+
+      <!-- 知识探索（全文搜索 & 知识图谱） -->
+      <section class="nav-section">
+        <div class="section-header">
+          <span class="section-title">知识探索</span>
+        </div>
+
+        <button
+          type="button"
+          class="quick-item"
+          :class="{ 'is-active': route.name === 'search' }"
+          @click="handleGoPage('search')"
+        >
+          <el-icon class="item-icon"><Search /></el-icon>
+          <span>全文搜索</span>
+        </button>
+
+        <button
+          type="button"
+          class="quick-item"
+          :class="{ 'is-active': route.name === 'graph' }"
+          @click="handleGoPage('graph')"
+        >
+          <el-icon class="item-icon"><Share /></el-icon>
+          <span>知识图谱</span>
         </button>
       </section>
 
@@ -399,7 +452,10 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
             type="button"
             class="tag-nav-item"
             :class="{
-              'is-active': notesStore.filterMode === 'tag' && notesStore.selectedTagId === tag.id,
+              'is-active':
+                isHomeRoute &&
+                notesStore.filterMode === 'tag' &&
+                notesStore.selectedTagId === tag.id,
             }"
             @click="handleSelectTag(tag.id)"
           >
@@ -423,7 +479,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
               link
               size="small"
               class="reset-filter-btn"
-              @click="notesStore.resetFilter()"
+              @click="handleResetFilter"
             >
               重置
             </el-button>

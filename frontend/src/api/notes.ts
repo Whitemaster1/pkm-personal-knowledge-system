@@ -139,6 +139,30 @@ export interface NoteFavoriteResponse {
   updated_at: string;
 }
 
+export interface NoteTitleItem {
+  id: number;
+  title: string;
+}
+
+export interface NoteBacklinkItem {
+  id: number;
+  title: string;
+  excerpt: string;
+  updated_at: string;
+}
+
+export interface NoteOutlinkItem {
+  target_id: number | null;
+  target_title: string;
+  exists: boolean;
+}
+
+export interface NoteBacklinksResponse {
+  note_id: number;
+  backlinks: NoteBacklinkItem[];
+  outlinks: NoteOutlinkItem[];
+}
+
 function extractMessageFromValue(value: unknown, depth = 0): string | null {
   if (depth > 8 || value === null || value === undefined) {
     return null;
@@ -275,5 +299,24 @@ export async function toggleNoteFavoriteApi(
 ): Promise<NoteFavoriteResponse> {
   const body = isFavorite === undefined ? {} : { is_favorite: isFavorite };
   const { data } = await http.post<NoteFavoriteResponse>(`/notes/${id}/favorite/`, body);
+  return data;
+}
+
+/**
+ * 轻量查询当前用户未删除笔记的标题候选列表（供 [[双链]] 联想与标题定位使用）。
+ */
+export async function fetchNoteTitlesApi(q?: string): Promise<NoteTitleItem[]> {
+  const trimmed = q?.trim();
+  const { data } = await http.get<NoteTitleItem[]>("/notes/titles/", {
+    params: trimmed ? { q: trimmed } : undefined,
+  });
+  return data;
+}
+
+/**
+ * 查询指定笔记的反向链接与出链列表。
+ */
+export async function fetchNoteBacklinksApi(id: number): Promise<NoteBacklinksResponse> {
+  const { data } = await http.get<NoteBacklinksResponse>(`/notes/${id}/backlinks/`);
   return data;
 }

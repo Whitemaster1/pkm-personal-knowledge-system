@@ -3,6 +3,7 @@
 from django.db import transaction
 
 from apps.notes.models import Category, Note, Tag, apply_note_content_hash
+from apps.notes.services.links import sync_note_links
 
 
 def create_onboarding_notes(user) -> list[Note]:
@@ -124,5 +125,9 @@ def create_onboarding_notes(user) -> list[Note]:
             note.save()
             note.tags.set(item["tags"])
             created_notes.append(note)
+
+        # 三篇引导笔记全部落库后再统一同步双链，保证互相引用一次解析命中
+        for note in created_notes:
+            sync_note_links(note)
 
     return created_notes

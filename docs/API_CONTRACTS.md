@@ -67,7 +67,7 @@
   - `GET /api/trash/`、`POST /api/trash/{id}/restore/`、`DELETE /api/trash/{id}/`、`DELETE /api/trash/empty/`（M5）
   - `GET /api/notes/{id}/versions/`、`GET /api/notes/{id}/versions/{vid}/`、`POST /api/notes/{id}/versions/{vid}/restore/`（M5）
 
-### 3. 搜索、双向链接与知识图谱（模块 3 · M4 进行中）
+### 3. 搜索、双向链接与知识图谱（模块 3 · M4 已实现）
 
 - `GET /api/notes/titles/?q=`（JWT）：轻量返回当前用户未删除笔记的 `{id, title}` 列表（支持 `?q=` 模糊过滤，按 `updated_at` 倒序，最多返回 50 条，不分页），供编辑器 `[[` 双链输入联想使用。
 - `GET /api/search/`（JWT）：全文搜索（分页，使用 `StandardPagination`）。

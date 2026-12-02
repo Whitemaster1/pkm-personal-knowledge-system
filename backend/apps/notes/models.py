@@ -346,3 +346,54 @@ class Note(models.Model):
                 kwargs["update_fields"] = list(fields_set)
 
         super().save(*args, **kwargs)
+
+
+class NoteLink(models.Model):
+    """笔记双向链接关系模型（支持悬空待建目标 target=None）。"""
+
+    source = models.ForeignKey(
+        Note,
+        on_delete=models.CASCADE,
+        related_name="outgoing_links",
+        verbose_name="来源笔记",
+    )
+    target = models.ForeignKey(
+        Note,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        default=None,
+        related_name="incoming_links",
+        verbose_name="目标笔记",
+    )
+    target_title = models.CharField(
+        max_length=200,
+        verbose_name="目标标题",
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="创建时间",
+    )
+
+    class Meta:
+        db_table = "notes_notelink"
+        verbose_name = "笔记双链"
+        verbose_name_plural = "笔记双链"
+        ordering: ClassVar[list[str]] = ["id"]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=["target"], name="idx_notelink_target"),
+            models.Index(fields=["target_title"], name="idx_notelink_target_title"),
+            models.Index(
+                fields=["target", "target_title"],
+                name="idx_notelink_tgt_title",
+            ),
+        ]
+        constraints: ClassVar[list[models.UniqueConstraint]] = [
+            models.UniqueConstraint(
+                fields=["source", "target_title"],
+                name="uniq_notelink_source_title",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"#{self.source_id} -> [[{self.target_title}]]"

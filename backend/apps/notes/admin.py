@@ -2,7 +2,7 @@
 
 from django.contrib import admin
 
-from apps.notes.models import Category, Note, Tag
+from apps.notes.models import Category, Note, NoteLink, Tag
 
 
 @admin.register(Category)
@@ -47,3 +47,21 @@ class NoteAdmin(admin.ModelAdmin):
     filter_horizontal = ("tags",)
     readonly_fields = ("content_hash", "created_at", "updated_at", "deleted_at")
     ordering = ("-updated_at", "-id")
+
+
+@admin.register(NoteLink)
+class NoteLinkAdmin(admin.ModelAdmin):
+    """笔记双链后台管理视图。"""
+
+    list_display = ("id", "source", "target", "target_title", "created_at")
+    list_select_related = ("source", "target")
+    list_filter = ("created_at",)
+    search_fields = (
+        "target_title",
+        "source__title",
+        "target__title",
+        "source__owner__username",
+    )
+    raw_id_fields = ("source", "target")
+    readonly_fields = ("created_at",)
+    ordering = ("-created_at", "-id")

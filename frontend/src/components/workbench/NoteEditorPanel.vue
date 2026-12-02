@@ -31,10 +31,19 @@ import {
   validateAttachmentSize,
   type AttachmentItem,
 } from "@/api/attachments";
-import { extractApiError, formatDateTime, getIndexStatusMeta } from "@/api/notes";
+import {
+  extractApiError,
+  fetchNoteTitlesApi,
+  formatDateTime,
+  getIndexStatusMeta,
+  type NoteTitleItem,
+} from "@/api/notes";
 import { useNotesStore } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 import AttachmentDrawer from "./AttachmentDrawer.vue";
+import BacklinksPanel from "./BacklinksPanel.vue";
+import WikiLinkSuggestPopover from "./WikiLinkSuggestPopover.vue";
+import { sanitizeWikiLinks } from "./wikiLinkSanitizer";
 
 const props = defineProps<{
   showAiStatus: boolean;
@@ -59,6 +68,309 @@ const activeUploadCount = ref(0);
 const uploadingEditorImage = computed(() => activeUploadCount.value > 0);
 const editorPreview = ref(!props.isMobile);
 let titleResizeObserver: ResizeObserver | null = null;
+
+// ==================== 源码 [[ 双链联想状态 ====================
+type CmEditorView = NonNullable<ReturnType<ExposeParam["getEditorView"]>>;
+
+const wikiSuggestVisible = ref(false);
+const wikiSuggestLoading = ref(false);
+const wikiSuggestItems = ref<NoteTitleItem[]>([]);
+const wikiSuggestQuery = ref("");
+const wikiSuggestActiveIndex = ref(0);
+const wikiSuggestPosition = ref({ top: 0, left: 0, width: 296 });
+const backlinksRefreshKey = ref(0);
+
+let activeEditorView: CmEditorView | null = null;
+let wikiTriggerFrom: number | null = null;
+let wikiDismissedTriggerFrom: number | null = null;
+let wikiIsComposing = false;
+let wikiSuggestSeq = 0;
+let wikiLastRequestedQuery: string | null = null;
+let wikiDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let wikiBlurTimer: ReturnType<typeof setTimeout> | null = null;
+let openingWikiTitle = false;
+let savingStartNoteId: number | null = null;
+let savingStartUpdatedAt: string | null = null;
+
+function clearWikiTimers() {
+  if (wikiDebounceTimer !== null) {
+    clearTimeout(wikiDebounceTimer);
+    wikiDebounceTimer = null;
+  }
+  if (wikiBlurTimer !== null) {
+    clearTimeout(wikiBlurTimer);
+    wikiBlurTimer = null;
+  }
+}
+
+function closeWikiSuggest(markDismissed = false) {
+  if (wikiDebounceTimer !== null) {
+    clearTimeout(wikiDebounceTimer);
+    wikiDebounceTimer = null;
+  }
+  if (markDismissed && wikiTriggerFrom !== null) {
+    wikiDismissedTriggerFrom = wikiTriggerFrom;
+  }
+  wikiSuggestVisible.value = false;
+  wikiSuggestLoading.value = false;
+  wikiTriggerFrom = null;
+  wikiLastRequestedQuery = null;
+  wikiSuggestSeq += 1;
+}
+
+/**
+ * 检测当前光标是否处于 fenced code block（``` / ~~~）或行内反引号（`...`）内。
+ */
+function isInsideCodeContext(view: CmEditorView, pos: number, openIdxInLine: number): boolean {
+  const doc = view.state.doc;
+  const curLine = doc.lineAt(pos);
+
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+  for (let lineNo = 1; lineNo < curLine.number; lineNo += 1) {
+    const text = doc.line(lineNo).text;
+    const match = text.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (!match) continue;
+    const marker = match[1];
+    const ch = marker[0] as "`" | "~";
+    const len = marker.length;
+    if (!fenceChar) {
+      // 反引号围栏若 info string 内仍包含反引号（如 ```[[fake]]```），实为行内代码而非围栏
+      if (ch === "`" && match[2].includes("`")) {
+        continue;
+      }
+      fenceChar = ch;
+      fenceLen = len;
+    } else if (ch === fenceChar && len >= fenceLen && match[2].trim() === "") {
+      fenceChar = null;
+      fenceLen = 0;
+    }
+  }
+
+  if (fenceChar !== null) {
+    return true;
+  }
+
+  // 若当前行本身为围栏起始行（如 ```ts [[），视为代码块语境；单行三反引号行内代码交由下方扫描处理
+  const curFenceMatch = curLine.text.match(/^\s*(`{3,}|~{3,})(.*)$/);
+  if (curFenceMatch) {
+    const curMarker = curFenceMatch[1];
+    if (!(curMarker[0] === "`" && curFenceMatch[2].includes("`"))) {
+      return true;
+    }
+  }
+
+  // 扫描当前行 openIdx 之前的行内反引号段
+  const prefix = curLine.text.slice(0, openIdxInLine);
+  let inlineTickLen = 0;
+  let i = 0;
+  while (i < prefix.length) {
+    if (inlineTickLen === 0 && prefix[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (prefix[i] === "`") {
+      let count = 0;
+      while (i < prefix.length && prefix[i] === "`") {
+        count += 1;
+        i += 1;
+      }
+      if (inlineTickLen === 0) {
+        inlineTickLen = count;
+      } else if (inlineTickLen === count) {
+        inlineTickLen = 0;
+      }
+      continue;
+    }
+    i += 1;
+  }
+
+  return inlineTickLen > 0;
+}
+
+function updateWikiPopoverCoords(
+  view: CmEditorView,
+  pos: number,
+  triggerFrom: number,
+): boolean {
+  const rect = view.coordsAtPos(pos) ?? view.coordsAtPos(triggerFrom);
+  if (!rect) return false;
+  if (rect.bottom < 0 || rect.top > window.innerHeight) return false;
+
+  const width = Math.min(300, Math.max(220, window.innerWidth - 16));
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+  const estimatedHeight = 256;
+
+  let top: number;
+  if (rect.bottom + 6 + estimatedHeight <= window.innerHeight - 8) {
+    top = rect.bottom + 6;
+  } else if (rect.top - 6 - estimatedHeight >= 8) {
+    top = rect.top - estimatedHeight - 6;
+  } else {
+    top =
+      window.innerHeight - rect.bottom >= rect.top
+        ? Math.min(window.innerHeight - estimatedHeight - 8, rect.bottom + 6)
+        : 8;
+  }
+
+  wikiSuggestPosition.value = { top, left, width };
+  return true;
+}
+
+function requestWikiSuggestions(query: string, resetIndex: boolean) {
+  if (wikiDebounceTimer !== null) {
+    clearTimeout(wikiDebounceTimer);
+  }
+  wikiDebounceTimer = setTimeout(async () => {
+    wikiDebounceTimer = null;
+    const seq = ++wikiSuggestSeq;
+    wikiSuggestLoading.value = true;
+    try {
+      const list = await fetchNoteTitlesApi(query);
+      if (seq !== wikiSuggestSeq || !wikiSuggestVisible.value) return;
+      const currentId = notesStore.activeNote?.id;
+      const filtered =
+        currentId !== undefined ? list.filter((item) => item.id !== currentId) : list;
+      wikiSuggestItems.value = filtered;
+      if (resetIndex) {
+        wikiSuggestActiveIndex.value = 0;
+      } else if (wikiSuggestActiveIndex.value >= filtered.length) {
+        wikiSuggestActiveIndex.value = Math.max(0, filtered.length - 1);
+      }
+    } catch {
+      if (seq !== wikiSuggestSeq) return;
+      wikiSuggestItems.value = [];
+    } finally {
+      if (seq === wikiSuggestSeq) {
+        wikiSuggestLoading.value = false;
+      }
+    }
+  }, 150);
+}
+
+function syncWikiTrigger(view: CmEditorView, resetActiveIndex = true) {
+  if (wikiIsComposing || view.compositionStarted) return;
+  if (!view.hasFocus && !wikiSuggestVisible.value) return;
+
+  const sel = view.state.selection.main;
+  if (!sel.empty) {
+    closeWikiSuggest();
+    return;
+  }
+
+  const pos = sel.head;
+  const line = view.state.doc.lineAt(pos);
+  const beforeCursor = line.text.slice(0, pos - line.from);
+  const openIdx = beforeCursor.lastIndexOf("[[");
+  if (openIdx === -1) {
+    wikiDismissedTriggerFrom = null;
+    closeWikiSuggest();
+    return;
+  }
+
+  const afterOpen = beforeCursor.slice(openIdx + 2);
+  if (afterOpen.includes("]]") || afterOpen.includes("[")) {
+    wikiDismissedTriggerFrom = null;
+    closeWikiSuggest();
+    return;
+  }
+
+  const triggerFrom = line.from + openIdx;
+  if (triggerFrom === wikiDismissedTriggerFrom) {
+    return;
+  }
+  wikiDismissedTriggerFrom = null;
+
+  if (isInsideCodeContext(view, pos, openIdx)) {
+    closeWikiSuggest();
+    return;
+  }
+
+  if (!updateWikiPopoverCoords(view, pos, triggerFrom)) {
+    closeWikiSuggest();
+    return;
+  }
+
+  const trimmedQuery = afterOpen.trim();
+  const queryChanged = trimmedQuery !== wikiLastRequestedQuery;
+  const wasHidden = !wikiSuggestVisible.value;
+
+  wikiTriggerFrom = triggerFrom;
+  wikiSuggestQuery.value = trimmedQuery;
+  wikiSuggestVisible.value = true;
+
+  if (wasHidden || queryChanged) {
+    wikiLastRequestedQuery = trimmedQuery;
+    requestWikiSuggestions(trimmedQuery, resetActiveIndex || queryChanged);
+  }
+}
+
+function insertWikiSuggestion(item: NoteTitleItem) {
+  const view = activeEditorView;
+  if (!view) return;
+
+  const sel = view.state.selection.main;
+  const pos = sel.head;
+  const line = view.state.doc.lineAt(pos);
+  const beforeCursor = line.text.slice(0, pos - line.from);
+  const openIdx = beforeCursor.lastIndexOf("[[");
+  if (openIdx === -1) {
+    closeWikiSuggest();
+    return;
+  }
+
+  const triggerFrom = line.from + openIdx;
+  const afterCursor = line.text.slice(pos - line.from);
+  const hasRightBrackets = afterCursor.startsWith("]]");
+  const replaceTo = hasRightBrackets ? pos + 2 : pos;
+  const inserted = `[[${item.title}]]`;
+
+  view.dispatch({
+    changes: { from: triggerFrom, to: replaceTo, insert: inserted },
+    selection: { anchor: triggerFrom + inserted.length },
+    scrollIntoView: true,
+  });
+
+  wikiDismissedTriggerFrom = null;
+  closeWikiSuggest();
+  view.focus();
+}
+
+function handleEditorKeydownCapture(e: KeyboardEvent) {
+  if (!wikiSuggestVisible.value) return;
+  if (e.isComposing || e.keyCode === 229 || wikiIsComposing || activeEditorView?.compositionStarted) {
+    return;
+  }
+
+  const total = wikiSuggestItems.value.length;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    e.stopPropagation();
+    if (total > 0) {
+      wikiSuggestActiveIndex.value = (wikiSuggestActiveIndex.value + 1) % total;
+    }
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    e.stopPropagation();
+    if (total > 0) {
+      wikiSuggestActiveIndex.value = (wikiSuggestActiveIndex.value - 1 + total) % total;
+    }
+  } else if (e.key === "Enter" || e.key === "Tab") {
+    if (total > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      const chosen = wikiSuggestItems.value[wikiSuggestActiveIndex.value];
+      if (chosen) {
+        insertWikiSuggestion(chosen);
+      }
+    } else if (e.key === "Enter") {
+      closeWikiSuggest();
+    }
+  } else if (e.key === "Escape") {
+    // 不阻断 Escape 传递，以便 CodeMirror 同步关闭可能隐藏着的原生补全菜单（避免后续 Enter 误插入 []()）
+    closeWikiSuggest(true);
+  }
+}
 
 // 工具栏显式排除 prettier / mermaid / github 等可能引入复杂外链或冗余按钮的项；索引 0 对应 #defToolbars 图片上传按钮
 // 移动端 (<768px) 使用 previewOnly 全宽单栏切换预览，避免左右 50%/50% 分屏挤压；PC 端保留分屏预览与纯预览按钮
@@ -156,15 +468,114 @@ watch(
 
 watch(
   mdEditorRef,
-  (editor) => {
-    if (!editor) return;
+  (editor, _prev, onCleanup) => {
+    if (!editor) {
+      activeEditorView = null;
+      closeWikiSuggest();
+      return;
+    }
     const nextPreview = !props.isMobile && editorPreview.value;
     editor.togglePreview(nextPreview);
     editor.on("preview", (status) => {
       editorPreview.value = status;
     });
+
+    const view = editor.getEditorView();
+    if (!view) return;
+    activeEditorView = view;
+
+    const onCompositionStart = () => {
+      wikiIsComposing = true;
+    };
+    const onCompositionEnd = () => {
+      wikiIsComposing = false;
+      requestAnimationFrame(() => {
+        if (activeEditorView === view) {
+          syncWikiTrigger(view, true);
+        }
+      });
+    };
+    const onInputOrPointer = () => {
+      if (wikiBlurTimer !== null) {
+        clearTimeout(wikiBlurTimer);
+        wikiBlurTimer = null;
+      }
+      syncWikiTrigger(view, true);
+    };
+    const onKeyup = (e: KeyboardEvent) => {
+      if (
+        wikiSuggestVisible.value &&
+        (e.key === "ArrowUp" ||
+          e.key === "ArrowDown" ||
+          e.key === "Enter" ||
+          e.key === "Tab" ||
+          e.key === "Escape")
+      ) {
+        return;
+      }
+      syncWikiTrigger(view, true);
+    };
+    const onBlur = () => {
+      if (wikiBlurTimer !== null) {
+        clearTimeout(wikiBlurTimer);
+      }
+      wikiBlurTimer = setTimeout(() => {
+        wikiBlurTimer = null;
+        if (!view.hasFocus) {
+          closeWikiSuggest();
+        }
+      }, 120);
+    };
+    const onScrollOrResize = () => {
+      if (!wikiSuggestVisible.value || wikiTriggerFrom === null) return;
+      const pos = view.state.selection.main.head;
+      if (!updateWikiPopoverCoords(view, pos, wikiTriggerFrom)) {
+        closeWikiSuggest();
+      }
+    };
+
+    const contentDOM = view.contentDOM;
+    const scrollDOM = view.scrollDOM;
+    const canvasScroll = contentDOM.closest(".doc-canvas-scroll");
+
+    contentDOM.addEventListener("keydown", handleEditorKeydownCapture, { capture: true });
+    contentDOM.addEventListener("compositionstart", onCompositionStart);
+    contentDOM.addEventListener("compositionend", onCompositionEnd);
+    contentDOM.addEventListener("input", onInputOrPointer);
+    contentDOM.addEventListener("keyup", onKeyup);
+    contentDOM.addEventListener("mouseup", onInputOrPointer);
+    contentDOM.addEventListener("blur", onBlur);
+    scrollDOM.addEventListener("scroll", onScrollOrResize, { passive: true });
+    canvasScroll?.addEventListener("scroll", onScrollOrResize, { passive: true });
+    window.addEventListener("resize", onScrollOrResize, { passive: true });
+
+    onCleanup(() => {
+      contentDOM.removeEventListener("keydown", handleEditorKeydownCapture, { capture: true });
+      contentDOM.removeEventListener("compositionstart", onCompositionStart);
+      contentDOM.removeEventListener("compositionend", onCompositionEnd);
+      contentDOM.removeEventListener("input", onInputOrPointer);
+      contentDOM.removeEventListener("keyup", onKeyup);
+      contentDOM.removeEventListener("mouseup", onInputOrPointer);
+      contentDOM.removeEventListener("blur", onBlur);
+      scrollDOM.removeEventListener("scroll", onScrollOrResize);
+      canvasScroll?.removeEventListener("scroll", onScrollOrResize);
+      window.removeEventListener("resize", onScrollOrResize);
+      if (activeEditorView === view) {
+        activeEditorView = null;
+      }
+      clearWikiTimers();
+      closeWikiSuggest();
+    });
   },
   { flush: "post" },
+);
+
+watch(
+  () => notesStore.activeNote?.id,
+  () => {
+    wikiDismissedTriggerFrom = null;
+    closeWikiSuggest();
+  },
 );
 
 const isSplitPreview = computed(() => !props.isMobile && editorPreview.value);
@@ -198,10 +609,43 @@ const sidebarToggleTitle = computed(() => {
   return props.sidebarCollapsed ? "展开侧栏" : "收起侧栏";
 });
 
+watch(
+  () => notesStore.saving,
+  (isSaving, wasSaving) => {
+    if (isSaving && !wasSaving) {
+      savingStartNoteId = notesStore.activeNote?.id ?? null;
+      savingStartUpdatedAt = notesStore.activeNote?.updated_at ?? null;
+    } else if (!isSaving && wasSaving) {
+      const current = notesStore.activeNote;
+      if (
+        current &&
+        current.id === savingStartNoteId &&
+        current.updated_at === savingStartUpdatedAt &&
+        !notesStore.autoSaveError &&
+        !notesStore.conflictDialogVisible &&
+        !notesStore.isDirty
+      ) {
+        backlinksRefreshKey.value += 1;
+      }
+      savingStartNoteId = null;
+      savingStartUpdatedAt = null;
+    }
+  },
+);
+
 async function handleManualSave() {
   if (notesStore.conflictDialogVisible || !notesStore.activeNote) return;
   if (!notesStore.isDirty && !notesStore.saving) return;
-  await notesStore.saveActiveNote();
+  const targetId = notesStore.activeNote.id;
+  const prevUpdatedAt = notesStore.activeNote.updated_at;
+  const saved = await notesStore.saveActiveNote();
+  if (
+    saved &&
+    notesStore.activeNote?.id === targetId &&
+    notesStore.activeNote.updated_at === prevUpdatedAt
+  ) {
+    backlinksRefreshKey.value += 1;
+  }
 }
 
 function insertMarkdownIntoEditor(markdown: string) {
@@ -352,8 +796,80 @@ onMounted(() => {
 onUnmounted(() => {
   titleResizeObserver?.disconnect();
   titleResizeObserver = null;
+  clearWikiTimers();
+  closeWikiSuggest();
   window.removeEventListener("keydown", handleKeydown);
 });
+
+async function handleSelectRelatedNote(id: number) {
+  await notesStore.selectNote(id);
+}
+
+async function openOrCreateWikiTitle(rawTitle: string) {
+  const title = rawTitle.trim();
+  if (!title || openingWikiTitle) return;
+
+  if (
+    notesStore.activeNote &&
+    notesStore.draft.title.trim().toLowerCase() === title.toLowerCase()
+  ) {
+    ElMessage.info("当前正在编辑该笔记");
+    return;
+  }
+
+  openingWikiTitle = true;
+  try {
+    try {
+      const candidates = await fetchNoteTitlesApi(title);
+      const currentId = notesStore.activeNote?.id;
+      const matched = candidates.find(
+        (item) =>
+          item.id !== currentId && item.title.trim().toLowerCase() === title.toLowerCase(),
+      );
+
+      if (matched) {
+        await notesStore.selectNote(matched.id);
+        return;
+      }
+    } catch (err: unknown) {
+      ElMessage.error(extractApiError(err, "查询关联笔记失败"));
+      return;
+    }
+
+    try {
+      await ElMessageBox.confirm(
+        `笔记「${title}」尚未创建，是否立即新建并打开？`,
+        "创建关联笔记",
+        {
+          type: "info",
+          confirmButtonText: "新建并打开",
+          cancelButtonText: "取消",
+        },
+      );
+    } catch {
+      return;
+    }
+
+    const created = await notesStore.createNote({ title });
+    if (created) {
+      backlinksRefreshKey.value += 1;
+    }
+  } finally {
+    openingWikiTitle = false;
+  }
+}
+
+function handlePreviewAreaClick(e: MouseEvent) {
+  const target = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
+    "button.pkm-wiki-link",
+  );
+  if (!target || !target.closest(".md-editor-preview")) return;
+  const title = target.dataset.wikiTitle?.trim();
+  if (!title) return;
+  e.preventDefault();
+  e.stopPropagation();
+  void openOrCreateWikiTitle(title);
+}
 
 async function handleSoftDelete() {
   const note = notesStore.activeNote;
@@ -478,7 +994,7 @@ function handleConflictVisibleChange(visible: boolean) {
           :icon="Check"
           :loading="notesStore.saving"
           :disabled="!notesStore.canSave"
-          @click="notesStore.saveActiveNote()"
+          @click="handleManualSave"
         >
           保存
         </el-button>
@@ -635,6 +1151,7 @@ function handleConflictVisibleChange(visible: boolean) {
         <!-- 极简 Markdown 正文编辑器（零外网 CDN） -->
         <div
           class="doc-body"
+          @click="handlePreviewAreaClick"
           @dragover.prevent
           @drop="handleDroppedFiles"
         >
@@ -649,7 +1166,7 @@ function handleConflictVisibleChange(visible: boolean) {
           <MdEditor
             ref="mdEditorRef"
             v-model="notesStore.draft.content"
-            class="doc-md-editor"
+            :class="wikiSuggestVisible ? 'doc-md-editor is-wiki-suggest-open' : 'doc-md-editor'"
             theme="light"
             preview-theme="github"
             :code-style-reverse="false"
@@ -659,9 +1176,10 @@ function handleConflictVisibleChange(visible: boolean) {
             :no-mermaid="true"
             :no-echarts="true"
             :no-upload-img="true"
+            :sanitize="sanitizeWikiLinks"
             :toolbars="editorToolbars"
             :footers="[]"
-            placeholder="输入正文内容（支持 Markdown、$公式$、粘贴截图与拖拽图片）..."
+            placeholder="输入正文内容（支持 Markdown、[[双链]]、$公式$、粘贴截图与拖拽图片）..."
             @on-save="handleManualSave"
             @on-upload-img="handleEditorUploadImg"
             @on-drop="handleEditorDrop"
@@ -675,6 +1193,14 @@ function handleConflictVisibleChange(visible: boolean) {
             </template>
           </MdEditor>
         </div>
+
+        <BacklinksPanel
+          :note-id="notesStore.activeNote.id"
+          :updated-at="notesStore.activeNote.updated_at"
+          :refresh-key="backlinksRefreshKey"
+          @select-note="handleSelectRelatedNote"
+          @create-by-title="openOrCreateWikiTitle"
+        />
 
         <div class="doc-footer-meta">
           <span>{{ notesStore.wordCount }} 字符</span>
@@ -692,6 +1218,19 @@ function handleConflictVisibleChange(visible: boolean) {
       :is-mobile="isMobile"
       :refresh-key="attachmentRefreshKey"
       @insert-markdown="insertMarkdownIntoEditor"
+    />
+
+    <WikiLinkSuggestPopover
+      :visible="wikiSuggestVisible"
+      :top="wikiSuggestPosition.top"
+      :left="wikiSuggestPosition.left"
+      :width="wikiSuggestPosition.width"
+      :query="wikiSuggestQuery"
+      :loading="wikiSuggestLoading"
+      :items="wikiSuggestItems"
+      :active-index="wikiSuggestActiveIndex"
+      @select="insertWikiSuggestion"
+      @hover="wikiSuggestActiveIndex = $event"
     />
 
     <!-- 409 乐观锁并发冲突弹窗 -->
@@ -1146,7 +1685,7 @@ function handleConflictVisibleChange(visible: boolean) {
 /* 极简文档正文编辑器区 */
 .doc-body {
   flex: 1;
-  min-height: 0;
+  min-height: 220px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1220,6 +1759,29 @@ function handleConflictVisibleChange(visible: boolean) {
   font-size: 15px;
   line-height: 1.8;
   color: #2f3136;
+}
+
+.doc-md-editor.is-wiki-suggest-open :deep(.cm-tooltip-autocomplete) {
+  display: none !important;
+}
+
+.doc-md-editor :deep(.pkm-wiki-link) {
+  display: inline;
+  padding: 1px 6px;
+  margin: 0 1px;
+  border: none;
+  border-radius: 6px;
+  font: inherit;
+  line-height: inherit;
+  color: #2563eb;
+  background-color: rgba(37, 99, 235, 0.08);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.doc-md-editor :deep(.pkm-wiki-link:hover) {
+  background-color: rgba(37, 99, 235, 0.16);
+  color: #1d4ed8;
 }
 
 .doc-footer-meta {

@@ -1,7 +1,7 @@
 """笔记、分类与标签序列化器。"""
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 from apps.notes.models import (
@@ -12,6 +12,11 @@ from apps.notes.models import (
     Note,
     Tag,
     validate_category_parent,
+)
+from apps.notes.services.links import (
+    resolve_dangling_links,
+    sync_note_links,
+    unbind_mismatched_target_links,
 )
 
 
@@ -310,23 +315,42 @@ class NoteDetailSerializer(serializers.ModelSerializer):
         return list(dict.fromkeys(value))
 
     def create(self, validated_data: dict) -> Note:
-        """新建笔记，显式剔除 expected_updated_at 后落库。"""
+        """新建笔记，显式剔除 expected_updated_at 后落库并同步双向链接。"""
         validated_data.pop("expected_updated_at", None)
         tags = validated_data.pop("tags", [])
-        note = Note.objects.create(**validated_data)
-        if tags:
-            note.tags.set(tags)
+        with transaction.atomic():
+            note = Note.objects.create(**validated_data)
+            if tags:
+                note.tags.set(tags)
+            sync_note_links(note)
+            resolve_dangling_links(note)
         return note
 
     def update(self, instance: Note, validated_data: dict) -> Note:
-        """更新笔记，显式剔除 expected_updated_at 并同步 M2M 标签。"""
+        """更新笔记，显式剔除 expected_updated_at、同步 M2M 标签与双向链接。"""
         validated_data.pop("expected_updated_at", None)
         tags = validated_data.pop("tags", None)
-        for attr, val in validated_data.items():
-            setattr(instance, attr, val)
-        instance.save()
-        if tags is not None:
-            instance.tags.set(tags)
+        old_title_norm = (instance.title or "").strip()
+        old_content = instance.content
+
+        with transaction.atomic():
+            for attr, val in validated_data.items():
+                setattr(instance, attr, val)
+            instance.save()
+            if tags is not None:
+                instance.tags.set(tags)
+
+            new_title_norm = (instance.title or "").strip()
+            title_changed = new_title_norm != old_title_norm
+            title_key_changed = new_title_norm.casefold() != old_title_norm.casefold()
+            content_changed = instance.content != old_content
+
+            if content_changed or title_changed:
+                sync_note_links(instance)
+            if title_key_changed:
+                unbind_mismatched_target_links(instance)
+            if title_changed:
+                resolve_dangling_links(instance)
         return instance
 
 
@@ -342,3 +366,75 @@ class NoteFavoriteResponseSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     is_favorite = serializers.BooleanField()
     updated_at = serializers.DateTimeField()
+
+
+class NoteTitleItemSerializer(serializers.Serializer):
+    """笔记标题联想条目响应结构声明。"""
+
+    id = serializers.IntegerField()
+    title = serializers.CharField()
+
+
+class NoteSearchResultSerializer(serializers.Serializer):
+    """全文搜索单条结果响应结构声明。"""
+
+    id = serializers.IntegerField()
+    title = serializers.CharField()
+    title_highlighted = serializers.CharField()
+    snippet = serializers.CharField()
+    match_count = serializers.IntegerField()
+    category_detail = CategoryBriefSerializer(allow_null=True)
+    tags_detail = TagBriefSerializer(many=True)
+    is_favorite = serializers.BooleanField()
+    updated_at = serializers.DateTimeField()
+
+
+class NoteBacklinkItemSerializer(serializers.Serializer):
+    """反向链接来源条目响应结构声明。"""
+
+    id = serializers.IntegerField()
+    title = serializers.CharField()
+    excerpt = serializers.CharField()
+    updated_at = serializers.DateTimeField()
+
+
+class NoteOutlinkItemSerializer(serializers.Serializer):
+    """出链目标条目响应结构声明。"""
+
+    target_id = serializers.IntegerField(allow_null=True)
+    target_title = serializers.CharField()
+    exists = serializers.BooleanField()
+
+
+class NoteBacklinksResponseSerializer(serializers.Serializer):
+    """笔记反向链接与出链聚合响应结构声明。"""
+
+    note_id = serializers.IntegerField()
+    backlinks = NoteBacklinkItemSerializer(many=True)
+    outlinks = NoteOutlinkItemSerializer(many=True)
+
+
+class GraphNodeSerializer(serializers.Serializer):
+    """知识图谱节点响应结构声明。"""
+
+    id = serializers.IntegerField()
+    title = serializers.CharField()
+    category_id = serializers.IntegerField(allow_null=True)
+    category_name = serializers.CharField(allow_null=True)
+    degree = serializers.IntegerField()
+    is_favorite = serializers.BooleanField()
+    updated_at = serializers.DateTimeField()
+
+
+class GraphLinkSerializer(serializers.Serializer):
+    """知识图谱边响应结构声明。"""
+
+    source = serializers.IntegerField()
+    target = serializers.IntegerField()
+
+
+class NoteGraphResponseSerializer(serializers.Serializer):
+    """知识图谱全量响应结构声明。"""
+
+    nodes = GraphNodeSerializer(many=True)
+    links = GraphLinkSerializer(many=True)
