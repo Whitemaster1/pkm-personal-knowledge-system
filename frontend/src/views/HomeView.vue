@@ -68,6 +68,7 @@ function updateBreakpoint() {
 }
 
 function handleBeforeUnload(e: BeforeUnloadEvent) {
+  notesStore.flushLocalDraft();
   if (notesStore.isDirty) {
     e.preventDefault();
     e.returnValue = "";

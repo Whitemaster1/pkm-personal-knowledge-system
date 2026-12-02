@@ -1,3 +1,10 @@
-"""附件模块路由（M3 实现）。"""
+"""附件模块路由。"""
 
-urlpatterns = []
+from rest_framework.routers import DefaultRouter
+
+from apps.attachments.views import AttachmentViewSet
+
+router = DefaultRouter()
+router.register("attachments", AttachmentViewSet, basename="attachment")
+
+urlpatterns = router.urls

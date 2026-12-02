@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { ElMessageBox } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import {
   Check,
   Delete,
@@ -8,14 +8,33 @@ import {
   Fold,
   Folder,
   MoreFilled,
+  Paperclip,
+  Picture,
   Plus,
   PriceTag,
   Star,
   StarFilled,
+  WarningFilled,
 } from "@element-plus/icons-vue";
-import { formatDateTime, getIndexStatusMeta } from "@/api/notes";
+import {
+  MdEditor,
+  NormalToolbar,
+  type ExposeParam,
+  type ToolbarNames,
+  type UploadImgCallBack,
+} from "md-editor-v3";
+import {
+  ALLOWED_IMAGE_ACCEPT,
+  buildAttachmentMarkdown,
+  isImageFile,
+  uploadAttachmentApi,
+  validateAttachmentSize,
+  type AttachmentItem,
+} from "@/api/attachments";
+import { extractApiError, formatDateTime, getIndexStatusMeta } from "@/api/notes";
 import { useNotesStore } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
+import AttachmentDrawer from "./AttachmentDrawer.vue";
 
 const props = defineProps<{
   showAiStatus: boolean;
@@ -32,8 +51,46 @@ const emit = defineEmits<{
 const notesStore = useNotesStore();
 const taxonomyStore = useTaxonomyStore();
 const titleRef = ref<HTMLTextAreaElement | null>(null);
-const bodyRef = ref<HTMLTextAreaElement | null>(null);
+const mdEditorRef = ref<ExposeParam | null>(null);
+const toolbarImageInputRef = ref<HTMLInputElement | null>(null);
+const attachmentDrawerVisible = ref(false);
+const attachmentRefreshKey = ref(0);
+const activeUploadCount = ref(0);
+const uploadingEditorImage = computed(() => activeUploadCount.value > 0);
+const editorPreview = ref(!props.isMobile);
 let titleResizeObserver: ResizeObserver | null = null;
+
+// 工具栏显式排除 prettier / mermaid / github 等可能引入复杂外链或冗余按钮的项；索引 0 对应 #defToolbars 图片上传按钮
+// 移动端 (<768px) 使用 previewOnly 全宽单栏切换预览，避免左右 50%/50% 分屏挤压；PC 端保留分屏预览与纯预览按钮
+const editorToolbars = computed<ToolbarNames[]>(() => [
+  "bold",
+  "underline",
+  "italic",
+  "strikeThrough",
+  "-",
+  "title",
+  "quote",
+  "unorderedList",
+  "orderedList",
+  "task",
+  "-",
+  "codeRow",
+  "code",
+  "katex",
+  "link",
+  0,
+  "table",
+  "-",
+  "revoke",
+  "next",
+  "=",
+  "pageFullscreen",
+  "fullscreen",
+  ...(props.isMobile
+    ? (["previewOnly"] as ToolbarNames[])
+    : (["preview", "previewOnly"] as ToolbarNames[])),
+  "catalog",
+]);
 
 function adjustTitleHeight() {
   const el = titleRef.value;
@@ -57,7 +114,7 @@ function handleTitleEnter(e: KeyboardEvent) {
   // 中文输入法（IME）拼字选词按 Enter 时不拦截，避免打断输入并误跳转焦点
   if (e.isComposing || e.keyCode === 229) return;
   e.preventDefault();
-  bodyRef.value?.focus();
+  mdEditorRef.value?.focus();
 }
 
 watch(
@@ -88,8 +145,40 @@ watch(
   { flush: "post" },
 );
 
+watch(
+  () => props.isMobile,
+  (mobile) => {
+    const nextPreview = !mobile;
+    editorPreview.value = nextPreview;
+    mdEditorRef.value?.togglePreview(nextPreview);
+  },
+);
+
+watch(
+  mdEditorRef,
+  (editor) => {
+    if (!editor) return;
+    const nextPreview = !props.isMobile && editorPreview.value;
+    editor.togglePreview(nextPreview);
+    editor.on("preview", (status) => {
+      editorPreview.value = status;
+    });
+  },
+  { flush: "post" },
+);
+
+const isSplitPreview = computed(() => !props.isMobile && editorPreview.value);
+
+const showRecoveryBanner = computed(() => {
+  const active = notesStore.activeNote;
+  const recovery = notesStore.pendingRecoveryDraft;
+  return Boolean(active && recovery && recovery.noteId === active.id);
+});
+
 const saveStatusText = computed(() => {
+  if (notesStore.autoSaving) return "自动保存中...";
   if (notesStore.saving) return "正在保存...";
+  if (notesStore.autoSaveError) return "草稿已暂存本地";
   if (notesStore.isDirty) return "有未保存修改";
   return "已保存";
 });
@@ -109,13 +198,150 @@ const sidebarToggleTitle = computed(() => {
   return props.sidebarCollapsed ? "展开侧栏" : "收起侧栏";
 });
 
+async function handleManualSave() {
+  if (notesStore.conflictDialogVisible || !notesStore.activeNote) return;
+  if (!notesStore.isDirty && !notesStore.saving) return;
+  await notesStore.saveActiveNote();
+}
+
+function insertMarkdownIntoEditor(markdown: string) {
+  if (!markdown) return;
+  if (mdEditorRef.value) {
+    mdEditorRef.value.insert((selectedText) => {
+      const prefix = selectedText ? `${selectedText}\n` : "";
+      return {
+        targetValue: `${prefix}${markdown}`,
+        select: false,
+      };
+    });
+    return;
+  }
+  const sep = notesStore.draft.content && !notesStore.draft.content.endsWith("\n") ? "\n" : "";
+  notesStore.draft.content += `${sep}${markdown}`;
+}
+
+async function uploadImageFiles(
+  files: File[],
+  targetNoteId: number | null,
+): Promise<AttachmentItem[]> {
+  if (files.length === 0) return [];
+  const uploaded: AttachmentItem[] = [];
+
+  activeUploadCount.value += 1;
+  try {
+    for (const file of files) {
+      const sizeErr = validateAttachmentSize(file);
+      if (sizeErr) {
+        ElMessage.error(sizeErr);
+        continue;
+      }
+
+      try {
+        const item = await uploadAttachmentApi(file, targetNoteId);
+        uploaded.push(item);
+      } catch (err: unknown) {
+        ElMessage.error(extractApiError(err, `图片「${file.name || "image"}」上传失败`));
+      }
+    }
+
+    if (uploaded.length > 0) {
+      attachmentRefreshKey.value += 1;
+    }
+  } finally {
+    activeUploadCount.value = Math.max(0, activeUploadCount.value - 1);
+  }
+
+  return uploaded;
+}
+
+function isUploadTargetStillActive(sourceNoteId: number | null): boolean {
+  return !notesStore.detailLoading && (notesStore.activeNote?.id ?? null) === sourceNoteId;
+}
+
+async function handleEditorUploadImg(files: File[], callback: UploadImgCallBack) {
+  const sourceNoteId = notesStore.activeNote?.id ?? null;
+  const uploaded = await uploadImageFiles(files, sourceNoteId);
+  if (uploaded.length === 0) return;
+
+  // 若请求飞行期间已切换笔记或正在加载其他笔记，绝不调用 callback 往当前编辑器插入原笔记图片
+  if (!isUploadTargetStillActive(sourceNoteId)) {
+    ElMessage.info("图片已上传至原笔记附件列表");
+    return;
+  }
+
+  callback(
+    uploaded.map((item) => ({
+      url: item.url,
+      alt: item.original_name,
+      title: item.original_name,
+    })),
+  );
+}
+
+async function handleDroppedFiles(e: DragEvent) {
+  const rawFiles = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+  if (rawFiles.length === 0) return;
+
+  e.preventDefault();
+  e.stopPropagation();
+
+  const imageFiles = rawFiles.filter(isImageFile);
+  if (imageFiles.length === 0) {
+    ElMessage.warning("编辑器内请拖拽图片文件，其他格式请在右上角「附件」中上传");
+    return;
+  }
+
+  if (imageFiles.length < rawFiles.length) {
+    ElMessage.warning("已跳过非图片文件，文档请通过「附件」抽屉上传");
+  }
+
+  const sourceNoteId = notesStore.activeNote?.id ?? null;
+  const uploaded = await uploadImageFiles(imageFiles, sourceNoteId);
+  if (uploaded.length === 0) return;
+
+  if (!isUploadTargetStillActive(sourceNoteId)) {
+    ElMessage.info("图片已上传至原笔记附件列表");
+    return;
+  }
+
+  const markdown = uploaded.map((item) => buildAttachmentMarkdown(item)).join("\n");
+  insertMarkdownIntoEditor(markdown);
+}
+
+function handleEditorDrop(e: DragEvent) {
+  void handleDroppedFiles(e);
+}
+
+function triggerToolbarImageSelect() {
+  if (uploadingEditorImage.value) return;
+  toolbarImageInputRef.value?.click();
+}
+
+async function handleToolbarImageChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = input.files ? Array.from(input.files) : [];
+  input.value = "";
+  if (files.length === 0) return;
+
+  const sourceNoteId = notesStore.activeNote?.id ?? null;
+  const uploaded = await uploadImageFiles(files, sourceNoteId);
+  if (uploaded.length === 0) return;
+
+  if (!isUploadTargetStillActive(sourceNoteId)) {
+    ElMessage.info("图片已上传至原笔记附件列表");
+    return;
+  }
+
+  const markdown = uploaded.map((item) => buildAttachmentMarkdown(item)).join("\n");
+  insertMarkdownIntoEditor(markdown);
+}
+
 function handleKeydown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    // 若 CodeMirror 已拦截 Ctrl/Cmd+S 并触发 @on-save，则跳过 window 兜底避免重复提交
+    if (e.defaultPrevented) return;
     e.preventDefault();
-    if (notesStore.conflictDialogVisible) return;
-    if (notesStore.canSave) {
-      void notesStore.saveActiveNote();
-    }
+    void handleManualSave();
   }
 }
 
@@ -193,7 +419,12 @@ function handleConflictVisibleChange(visible: boolean) {
       <div v-if="notesStore.activeNote" class="topbar-right">
         <span
           class="save-state"
-          :class="{ 'is-dirty': notesStore.isDirty, 'is-saving': notesStore.saving }"
+          :class="{
+            'is-dirty': notesStore.isDirty,
+            'is-saving': notesStore.saving,
+            'is-error': Boolean(notesStore.autoSaveError),
+          }"
+          :title="notesStore.autoSaveError || saveStatusText"
         >
           <span class="save-dot" />
           <span>{{ saveStatusText }}</span>
@@ -214,6 +445,17 @@ function handleConflictVisibleChange(visible: boolean) {
             {{ activeIndexMeta.label }}
           </el-tag>
         </template>
+
+        <button
+          type="button"
+          class="topbar-action-btn"
+          title="管理附件"
+          aria-label="管理附件"
+          @click="attachmentDrawerVisible = true"
+        >
+          <el-icon><Paperclip /></el-icon>
+          <span class="action-btn-label">附件</span>
+        </button>
 
         <button
           type="button"
@@ -291,7 +533,38 @@ function handleConflictVisibleChange(visible: boolean) {
 
     <!-- 居中超大沉浸文档画布 -->
     <div v-else class="doc-canvas-scroll">
-      <div class="doc-sheet">
+      <div class="doc-sheet" :class="{ 'is-split-preview': isSplitPreview }">
+        <!-- 本地未同步草稿恢复横幅 -->
+        <Transition name="draft-banner-fade">
+          <div
+            v-if="showRecoveryBanner"
+            class="draft-recovery-banner"
+            role="status"
+            aria-live="polite"
+          >
+            <div class="recovery-info">
+              <el-icon class="recovery-icon"><WarningFilled /></el-icon>
+              <span>
+                检测到本地有未同步草稿（缓存于
+                {{ formatDateTime(notesStore.pendingRecoveryDraft?.savedAt) }}），是否恢复？
+              </span>
+            </div>
+            <div class="recovery-actions">
+              <el-button
+                size="small"
+                type="warning"
+                plain
+                @click="notesStore.applyRecoveryDraft()"
+              >
+                恢复草稿
+              </el-button>
+              <el-button size="small" text @click="notesStore.dismissRecoveryDraft()">
+                忽略
+              </el-button>
+            </div>
+          </div>
+        </Transition>
+
         <!-- 无框大号标题输入（支持长标题自动折行） -->
         <textarea
           ref="titleRef"
@@ -359,25 +632,66 @@ function handleConflictVisibleChange(visible: boolean) {
           </div>
         </div>
 
-        <!-- 舒展易读正文区 -->
-        <div class="doc-body">
-          <textarea
-            ref="bodyRef"
-            v-model="notesStore.draft.content"
-            class="doc-textarea"
-            placeholder="输入正文内容（支持 Markdown 与 LaTeX 文本）..."
-            aria-label="笔记正文"
+        <!-- 极简 Markdown 正文编辑器（零外网 CDN） -->
+        <div
+          class="doc-body"
+          @dragover.prevent
+          @drop="handleDroppedFiles"
+        >
+          <input
+            ref="toolbarImageInputRef"
+            type="file"
+            multiple
+            :accept="ALLOWED_IMAGE_ACCEPT"
+            class="hidden-editor-input"
+            @change="handleToolbarImageChange"
           />
+          <MdEditor
+            ref="mdEditorRef"
+            v-model="notesStore.draft.content"
+            class="doc-md-editor"
+            theme="light"
+            preview-theme="github"
+            :code-style-reverse="false"
+            :preview="editorPreview"
+            :no-prettier="true"
+            :no-mermaid="true"
+            :no-echarts="true"
+            :no-upload-img="true"
+            :toolbars="editorToolbars"
+            :footers="[]"
+            placeholder="输入正文内容（支持 Markdown、$公式$、粘贴截图与拖拽图片）..."
+            @on-save="handleManualSave"
+            @on-upload-img="handleEditorUploadImg"
+            @on-drop="handleEditorDrop"
+          >
+            <template #defToolbars>
+              <NormalToolbar title="上传图片" @on-click="triggerToolbarImageSelect">
+                <span class="md-custom-toolbar-icon" aria-label="上传图片">
+                  <el-icon><Picture /></el-icon>
+                </span>
+              </NormalToolbar>
+            </template>
+          </MdEditor>
         </div>
 
         <div class="doc-footer-meta">
           <span>{{ notesStore.wordCount }} 字符</span>
           <span>
-            更新于 {{ formatDateTime(notesStore.activeNote.updated_at) }} · Ctrl/Cmd+S 保存
+            更新于 {{ formatDateTime(notesStore.activeNote.updated_at) }} · 自动保存已开启 ·
+            Ctrl/Cmd+S 立即保存
           </span>
         </div>
       </div>
     </div>
+
+    <AttachmentDrawer
+      v-model:visible="attachmentDrawerVisible"
+      :active-note-id="notesStore.activeNote?.id ?? null"
+      :is-mobile="isMobile"
+      :refresh-key="attachmentRefreshKey"
+      @insert-markdown="insertMarkdownIntoEditor"
+    />
 
     <!-- 409 乐观锁并发冲突弹窗 -->
     <el-dialog
@@ -511,6 +825,29 @@ function handleConflictVisibleChange(visible: boolean) {
   color: #f59e0b;
 }
 
+.topbar-action-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(55, 53, 47, 0.1);
+  background-color: rgba(247, 247, 245, 0.72);
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #4b4a45;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.topbar-action-btn:hover {
+  background-color: rgba(55, 53, 47, 0.08);
+  border-color: rgba(55, 53, 47, 0.18);
+  color: #2f2e2a;
+}
+
 .doc-breadcrumb {
   display: flex;
   align-items: center;
@@ -580,6 +917,14 @@ function handleConflictVisibleChange(visible: boolean) {
   background-color: #3b82f6;
 }
 
+.save-state.is-error {
+  color: #dc2626;
+}
+
+.save-state.is-error .save-dot {
+  background-color: #ef4444;
+}
+
 .doc-save-btn {
   border-radius: 6px;
 }
@@ -635,10 +980,67 @@ function handleConflictVisibleChange(visible: boolean) {
   display: flex;
   flex-direction: column;
   min-height: 100%;
+  transition: max-width 0.24s ease, padding 0.24s ease;
+}
+
+.doc-sheet.is-split-preview {
+  max-width: 1120px;
+  padding: 32px 40px 24px;
 }
 
 .doc-loading-sheet {
   padding-top: 48px;
+}
+
+/* 温和本地草稿恢复提示横幅 */
+.draft-recovery-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 18px;
+  border-radius: 8px;
+  background-color: #fffbeb;
+  border: 1px solid rgba(217, 119, 6, 0.24);
+  color: #92400e;
+  font-size: 13px;
+}
+
+.recovery-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.recovery-icon {
+  font-size: 16px;
+  color: #d97706;
+  flex-shrink: 0;
+}
+
+.recovery-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.recovery-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.draft-banner-fade-enter-active,
+.draft-banner-fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.draft-banner-fade-enter-from,
+.draft-banner-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 /* 无框大号标题输入 */
@@ -730,32 +1132,74 @@ function handleConflictVisibleChange(visible: boolean) {
   border-radius: 50%;
 }
 
-/* 舒展易读正文区 */
+/* 极简文档正文编辑器区 */
 .doc-body {
   flex: 1;
-  min-height: 320px;
+  min-height: 440px;
   display: flex;
   flex-direction: column;
 }
 
-.doc-textarea {
-  flex: 1;
-  width: 100%;
-  min-height: 320px;
-  padding: 4px 0 24px;
-  border: none;
-  outline: none;
-  resize: none;
-  background-color: transparent;
-  font-size: 16px;
-  line-height: 1.8;
-  color: #2f3136;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+.hidden-editor-input {
+  display: none;
 }
 
-.doc-textarea::placeholder {
-  color: #bbbfc4;
+.md-custom-toolbar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.doc-md-editor {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  flex: 1;
+  width: 100%;
+  min-height: 440px;
+  height: clamp(440px, 64vh, 840px);
+  border: none;
+  --md-bk-color: #ffffff;
+  --md-bk-color-outstand: #f7f7f5;
+  --md-bk-hover-color: rgba(55, 53, 47, 0.05);
+  --md-border-color: rgba(55, 53, 47, 0.08);
+  --md-border-hover-color: rgba(55, 53, 47, 0.18);
+  --md-border-active-color: rgba(55, 53, 47, 0.28);
+  --md-color: #2f3136;
+}
+
+.doc-md-editor :deep(.md-editor-code-head) {
+  z-index: 1;
+}
+
+.doc-md-editor :deep(.md-editor-toolbar-wrapper) {
+  padding: 2px 0;
+  border-bottom: 1px solid rgba(55, 53, 47, 0.06);
+}
+
+.doc-md-editor :deep(.md-editor-toolbar-item) {
+  border-radius: 5px;
+}
+
+.doc-md-editor :deep(.cm-editor) {
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+.doc-md-editor :deep(.cm-scroller) {
+  padding: 8px 0 24px;
+}
+
+.doc-md-editor :deep(.md-editor-preview-wrapper) {
+  padding: 12px 20px 24px;
+}
+
+.doc-md-editor :deep(.md-editor-preview) {
+  font-size: 15px;
+  line-height: 1.8;
+  color: #2f3136;
 }
 
 .doc-footer-meta {
@@ -854,8 +1298,21 @@ function handleConflictVisibleChange(visible: boolean) {
     display: none;
   }
 
-  .doc-sheet {
-    padding: 20px 18px 20px;
+  .topbar-action-btn {
+    width: 28px;
+    padding: 0;
+    border-color: transparent;
+    background-color: transparent;
+  }
+
+  .action-btn-label {
+    display: none;
+  }
+
+  .doc-sheet,
+  .doc-sheet.is-split-preview {
+    max-width: 100%;
+    padding: 20px 14px 20px;
   }
 
   .doc-title-input {
@@ -867,9 +1324,54 @@ function handleConflictVisibleChange(visible: boolean) {
     width: 56px;
   }
 
-  .doc-textarea {
-    font-size: 15px;
-    line-height: 1.75;
+  .doc-body {
+    min-height: 360px;
+  }
+
+  .doc-md-editor {
+    min-height: 360px;
+    height: clamp(360px, 58vh, 680px);
+  }
+
+  /* 移动端样式兜底：即使短暂处于分屏态也转为纵向适配，严禁左右 50%/50% 挤压 */
+  .doc-md-editor :deep(.md-editor-content-wrapper) {
+    flex-direction: column;
+  }
+
+  .doc-md-editor :deep(.md-editor-content-wrapper > .md-editor-custom-scrollbar) {
+    width: 100% !important;
+    min-height: 0;
+    flex: 1 1 0% !important;
+  }
+
+  .doc-md-editor
+    :deep(.md-editor-content-wrapper > .md-editor-custom-scrollbar:first-child[style*="width: 0%"]),
+  .doc-md-editor
+    :deep(.md-editor-content-wrapper > .md-editor-custom-scrollbar:first-child[style*="width:0%"]) {
+    display: none;
+  }
+
+  .doc-md-editor
+    :deep(
+      .md-editor-content-wrapper
+        > .md-editor-custom-scrollbar:first-child[style*="width: 100%"]
+        ~ .md-editor-custom-scrollbar
+    ),
+  .doc-md-editor
+    :deep(
+      .md-editor-content-wrapper
+        > .md-editor-custom-scrollbar:first-child[style*="width:100%"]
+        ~ .md-editor-custom-scrollbar
+    ) {
+    display: none;
+  }
+
+  .doc-md-editor :deep(.md-editor-resize-operate) {
+    display: none !important;
+  }
+
+  .doc-md-editor :deep(.md-editor-preview-wrapper) {
+    padding: 10px 6px 20px;
   }
 
   .conflict-diff-grid {

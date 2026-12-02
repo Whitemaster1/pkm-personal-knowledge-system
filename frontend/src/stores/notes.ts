@@ -1,5 +1,5 @@
 import axios from "axios";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { defineStore } from "pinia";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
@@ -17,7 +17,19 @@ import {
   type NoteOrdering,
   type NoteQueryParams,
 } from "@/api/notes";
+import {
+  areDraftFieldsEqual,
+  isDraftDifferentFromNote,
+  readNoteDraft,
+  removeNoteDraft,
+  writeNoteDraft,
+  type StoredNoteDraft,
+} from "@/utils/noteDraftStorage";
+import { useAuthStore } from "./auth";
 import { useTaxonomyStore } from "./taxonomy";
+
+const AUTO_SAVE_DELAY_MS = 2200;
+const LOCAL_DRAFT_DEBOUNCE_MS = 250;
 
 export type NoteFilterMode = "all" | "favorite" | "unclassified" | "category" | "tag";
 export type MobileTab = "nav" | "list" | "editor";
@@ -42,6 +54,7 @@ function createEmptyDraft(): NoteDraft {
  * 笔记列表、筛选分页、编辑器草稿、乐观锁冲突及双端状态管理仓库。
  */
 export const useNotesStore = defineStore("notes", () => {
+  const authStore = useAuthStore();
   const taxonomyStore = useTaxonomyStore();
 
   // 列表、筛选与分页状态
@@ -61,6 +74,10 @@ export const useNotesStore = defineStore("notes", () => {
   const detailLoading = ref(false);
   const draft = ref<NoteDraft>(createEmptyDraft());
   const saving = ref(false);
+  const autoSaving = ref(false);
+  const autoSavePaused = ref(false);
+  const autoSaveError = ref<string | null>(null);
+  const pendingRecoveryDraft = ref<StoredNoteDraft | null>(null);
   const creating = ref(false);
   const deleting = ref(false);
   const lastSavedAt = ref<string | null>(null);
@@ -72,12 +89,14 @@ export const useNotesStore = defineStore("notes", () => {
   // 手机端单栏激活视图
   const mobileTab = ref<MobileTab>("list");
 
-  // 并发竞态控制状态（非响应式内部变量）
+  // 并发竞态与定时器控制状态（非响应式内部变量）
   let listRequestSeq = 0;
   let detailRequestSeq = 0;
   let selectIntentSeq = 0;
   const pendingFavorites = new Map<number, Promise<void>>();
   let activeSavePromise: Promise<boolean> | null = null;
+  let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let localDraftTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * 深度对比草稿四字段（title、content、category、排序后的 tags）与已加载服务端快照。
@@ -102,6 +121,161 @@ export const useNotesStore = defineStore("notes", () => {
 
   const canSave = computed(() => Boolean(activeNote.value) && !saving.value && isDirty.value);
   const wordCount = computed(() => draft.value.content.length);
+
+  /**
+   * 获取当前已登录用户 ID（用于 localStorage 草稿按账号隔离）。
+   */
+  function getCurrentUserId(): number | null {
+    return authStore.user?.id ?? null;
+  }
+
+  /**
+   * 清理指定笔记在 localStorage 中的本地草稿。
+   */
+  function removeCurrentNoteDraft(noteId: number): void {
+    const userId = getCurrentUserId();
+    if (userId === null) return;
+    removeNoteDraft(userId, noteId);
+  }
+
+  function cancelAutoSave(): void {
+    if (autoSaveTimer !== null) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+  }
+
+  function cancelLocalDraftTimer(): void {
+    if (localDraftTimer !== null) {
+      clearTimeout(localDraftTimer);
+      localDraftTimer = null;
+    }
+  }
+
+  /**
+   * 同步将当前草稿刷盘至 localStorage（或无脏改时清理旧草稿）；
+   * 供 beforeunload 事件与异步保存降级兜底直接调用。
+   */
+  function flushLocalDraft(): void {
+    cancelLocalDraftTimer();
+    const userId = getCurrentUserId();
+    const current = activeNote.value;
+    if (userId === null || !current || detailLoading.value) return;
+
+    if (isDirty.value) {
+      writeNoteDraft({
+        userId,
+        noteId: current.id,
+        title: draft.value.title,
+        content: draft.value.content,
+        category: draft.value.category,
+        tags: [...draft.value.tags],
+        baseUpdatedAt: current.updated_at,
+      });
+    } else if (pendingRecoveryDraft.value?.noteId !== current.id) {
+      removeNoteDraft(userId, current.id);
+    }
+  }
+
+  function scheduleLocalDraftWrite(): void {
+    cancelLocalDraftTimer();
+    if (!activeNote.value || detailLoading.value) return;
+    localDraftTimer = setTimeout(() => {
+      localDraftTimer = null;
+      flushLocalDraft();
+    }, LOCAL_DRAFT_DEBOUNCE_MS);
+  }
+
+  async function triggerAutoSave(): Promise<void> {
+    if (
+      !activeNote.value ||
+      detailLoading.value ||
+      conflictDialogVisible.value ||
+      autoSavePaused.value ||
+      !isDirty.value ||
+      saving.value ||
+      creating.value ||
+      deleting.value
+    ) {
+      return;
+    }
+    await saveActiveNote(undefined, { silent: true });
+  }
+
+  function scheduleAutoSave(): void {
+    cancelAutoSave();
+    if (
+      !activeNote.value ||
+      detailLoading.value ||
+      conflictDialogVisible.value ||
+      autoSavePaused.value ||
+      !isDirty.value
+    ) {
+      return;
+    }
+    autoSaveTimer = setTimeout(() => {
+      autoSaveTimer = null;
+      void triggerAutoSave();
+    }, AUTO_SAVE_DELAY_MS);
+  }
+
+  /**
+   * 监听草稿四字段变更：防抖写入 localStorage 兜底，并调度 ~2.2s 静默自动保存。
+   */
+  watch(
+    () => draft.value,
+    () => {
+      const current = activeNote.value;
+      if (!current || detailLoading.value) return;
+
+      if (!isDirty.value) {
+        cancelAutoSave();
+        return;
+      }
+
+      // 用户已主动修改内容时，以实时编辑内容为准，自动收起旧的恢复草稿提示横幅
+      if (pendingRecoveryDraft.value?.noteId === current.id) {
+        pendingRecoveryDraft.value = null;
+      }
+
+      scheduleLocalDraftWrite();
+      scheduleAutoSave();
+    },
+    { deep: true },
+  );
+
+  /**
+   * 应用检测到的本地恢复草稿到编辑器。
+   */
+  function applyRecoveryDraft(): void {
+    const recovery = pendingRecoveryDraft.value;
+    const current = activeNote.value;
+    if (!recovery || !current || recovery.noteId !== current.id) return;
+
+    draft.value = {
+      title: recovery.title,
+      content: recovery.content,
+      category: recovery.category,
+      tags: [...recovery.tags],
+    };
+    pendingRecoveryDraft.value = null;
+    autoSaveError.value = null;
+    if (!autoSavePaused.value && !conflictDialogVisible.value) {
+      scheduleAutoSave();
+    }
+    ElMessage.success("已恢复本地草稿");
+  }
+
+  /**
+   * 忽略并清理当前笔记的本地恢复草稿。
+   */
+  function dismissRecoveryDraft(): void {
+    const current = activeNote.value;
+    if (current) {
+      removeCurrentNoteDraft(current.id);
+    }
+    pendingRecoveryDraft.value = null;
+  }
 
   /**
    * 将服务端笔记快照同步到本地草稿；传 null 时清空草稿。
@@ -218,6 +392,7 @@ export const useNotesStore = defineStore("notes", () => {
    */
   async function confirmDiscardOrSave(): Promise<boolean> {
     if (!isDirty.value) return true;
+    cancelAutoSave();
 
     try {
       await ElMessageBox.confirm(
@@ -236,16 +411,28 @@ export const useNotesStore = defineStore("notes", () => {
         if (!prevOk || conflictDialogVisible.value) {
           return false;
         }
-        if (!isDirty.value) {
-          return true;
-        }
+      }
+      if (conflictDialogVisible.value) {
+        return false;
+      }
+      if (!isDirty.value) {
+        return true;
       }
       return await saveActiveNote();
     } catch (action: unknown) {
       if (action === "cancel") {
+        cancelAutoSave();
+        cancelLocalDraftTimer();
+        if (activeNote.value) {
+          removeCurrentNoteDraft(activeNote.value.id);
+        }
+        pendingRecoveryDraft.value = null;
+        autoSavePaused.value = false;
+        autoSaveError.value = null;
         syncDraft(activeNote.value);
         return true;
       }
+      scheduleAutoSave();
       return false;
     }
   }
@@ -270,6 +457,8 @@ export const useNotesStore = defineStore("notes", () => {
 
     const seq = ++detailRequestSeq;
     detailLoading.value = true;
+    cancelAutoSave();
+    cancelLocalDraftTimer();
     try {
       const detail = await fetchNoteDetailApi(id);
       if (seq !== detailRequestSeq) return false;
@@ -279,6 +468,23 @@ export const useNotesStore = defineStore("notes", () => {
       lastSavedAt.value = detail.updated_at;
       conflictDialogVisible.value = false;
       conflictData.value = null;
+      autoSavePaused.value = false;
+      autoSaveError.value = null;
+
+      const userId = getCurrentUserId();
+      if (userId !== null) {
+        const stored = readNoteDraft(userId, detail.id);
+        if (stored && isDraftDifferentFromNote(stored, detail)) {
+          pendingRecoveryDraft.value = stored;
+        } else {
+          pendingRecoveryDraft.value = null;
+          if (stored) {
+            removeNoteDraft(userId, detail.id);
+          }
+        }
+      } else {
+        pendingRecoveryDraft.value = null;
+      }
 
       // 同步列表缓存中对应卡片的展示元数据
       const listItem = notes.value.find((item) => item.id === detail.id);
@@ -298,9 +504,11 @@ export const useNotesStore = defineStore("notes", () => {
 
       if (axios.isAxiosError(err) && err.response?.status === 404) {
         ElMessage.warning("该笔记不存在或已被删除");
+        removeCurrentNoteDraft(id);
         if (activeNote.value?.id === id) {
           activeNote.value = null;
           syncDraft(null);
+          pendingRecoveryDraft.value = null;
         }
         await loadNotes();
       } else {
@@ -315,12 +523,13 @@ export const useNotesStore = defineStore("notes", () => {
   }
 
   /**
-   * 新建笔记（同步加锁防微任务间隙重入、未保存拦截，并根据当前筛选条件预填分类/标签/收藏）。
+   * 新建笔记（仅在新建中或手动保存中提前拦截；若静默自动保存飞行中则交由 confirmDiscardOrSave 等待处理，并同步校验并发切换意图）。
    */
   async function createNewNote(): Promise<boolean> {
-    if (creating.value || saving.value) return false;
+    if (creating.value || (saving.value && !autoSaving.value)) return false;
 
     creating.value = true;
+    cancelAutoSave();
     try {
       const intentSeq = ++selectIntentSeq;
       const canProceed = await confirmDiscardOrSave();
@@ -351,11 +560,15 @@ export const useNotesStore = defineStore("notes", () => {
         return false;
       }
 
+      cancelLocalDraftTimer();
       activeNote.value = created;
       syncDraft(created);
       lastSavedAt.value = created.updated_at;
       conflictDialogVisible.value = false;
       conflictData.value = null;
+      pendingRecoveryDraft.value = null;
+      autoSavePaused.value = false;
+      autoSaveError.value = null;
       page.value = 1;
 
       await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
@@ -370,13 +583,42 @@ export const useNotesStore = defineStore("notes", () => {
 
   /**
    * 保存当前编辑笔记（等待同笔记飞行中的收藏请求以避免假 409；必传 expected_updated_at；捕获 409 与 404）。
+   * 支持 silent 静默自动保存模式与「飞行前快照比对」防吞字机制。
    */
-  async function saveActiveNote(overrideUpdatedAt?: string): Promise<boolean> {
+  async function saveActiveNote(
+    overrideUpdatedAt?: string,
+    options?: { silent?: boolean },
+  ): Promise<boolean> {
+    const silent = options?.silent ?? false;
+    if (!silent) {
+      cancelAutoSave();
+    }
+
+    if (saving.value) {
+      if (silent) return false;
+      if (activeSavePromise) {
+        const prevOk = await activeSavePromise;
+        if (!prevOk || conflictDialogVisible.value) {
+          return false;
+        }
+        if (!isDirty.value) {
+          ElMessage.success("已保存");
+          return true;
+        }
+      } else {
+        return false;
+      }
+    }
+
     const initialNote = activeNote.value;
     if (!initialNote || saving.value) return false;
 
     const saveSeq = detailRequestSeq;
     saving.value = true;
+    autoSaving.value = silent;
+    autoSaveError.value = null;
+    let shouldRescheduleAfterSave = false;
+
     const executeSave = async (): Promise<boolean> => {
       try {
         const pendingFavorite = pendingFavorites.get(initialNote.id);
@@ -389,11 +631,19 @@ export const useNotesStore = defineStore("notes", () => {
           return false;
         }
 
-        const updated = await updateNoteApi(current.id, {
+        // 记录发包前快照，防止请求飞行期间用户继续输入被返回结果覆盖吞字
+        const sentSnapshot: NoteDraft = {
           title: draft.value.title,
           content: draft.value.content,
           category: draft.value.category,
           tags: [...draft.value.tags],
+        };
+
+        const updated = await updateNoteApi(current.id, {
+          title: sentSnapshot.title,
+          content: sentSnapshot.content,
+          category: sentSnapshot.category,
+          tags: [...sentSnapshot.tags],
           expected_updated_at: overrideUpdatedAt ?? current.updated_at,
         });
 
@@ -401,15 +651,30 @@ export const useNotesStore = defineStore("notes", () => {
           activeNote.value?.id === current.id && detailRequestSeq === saveSeq;
 
         if (stillSameContext) {
+          // 无论期间是否继续编辑，都先更新服务端元数据与 updated_at 防止下次假 409
           activeNote.value = updated;
-          syncDraft(updated);
           lastSavedAt.value = updated.updated_at;
           conflictDialogVisible.value = false;
           conflictData.value = null;
+          autoSavePaused.value = false;
+          autoSaveError.value = null;
+
+          if (areDraftFieldsEqual(draft.value, sentSnapshot)) {
+            syncDraft(updated);
+            if (pendingRecoveryDraft.value?.noteId === updated.id) {
+              pendingRecoveryDraft.value = null;
+            }
+            cancelLocalDraftTimer();
+            removeCurrentNoteDraft(updated.id);
+          } else {
+            // 飞行期间用户继续编辑：严禁覆盖当前 draft，立即刷盘本地草稿并在结束后续传增量
+            flushLocalDraft();
+            shouldRescheduleAfterSave = true;
+          }
         }
 
         await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
-        if (stillSameContext) {
+        if (stillSameContext && !silent) {
           ElMessage.success("已保存");
         }
         return stillSameContext;
@@ -421,13 +686,22 @@ export const useNotesStore = defineStore("notes", () => {
           if (stillSameContext) {
             conflictData.value = err.response!.data;
             conflictDialogVisible.value = true;
+            autoSavePaused.value = true;
+            cancelAutoSave();
+            autoSaveError.value = "检测到版本冲突，已暂停自动保存";
+            flushLocalDraft();
           }
           return false;
         }
         if (axios.isAxiosError(err) && err.response?.status === 404) {
           if (stillSameContext) {
+            cancelAutoSave();
+            cancelLocalDraftTimer();
             conflictDialogVisible.value = false;
             conflictData.value = null;
+            pendingRecoveryDraft.value = null;
+            autoSavePaused.value = false;
+            autoSaveError.value = null;
             activeNote.value = null;
             syncDraft(null);
             lastSavedAt.value = null;
@@ -436,14 +710,31 @@ export const useNotesStore = defineStore("notes", () => {
             }
             ElMessage.warning("该笔记不存在或已被删除");
           }
+          removeCurrentNoteDraft(initialNote.id);
           await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
           return false;
         }
-        ElMessage.error(extractApiError(err, "保存笔记失败"));
+
+        const errMessage = extractApiError(
+          err,
+          silent ? "自动保存失败，已暂存本地草稿" : "保存笔记失败",
+        );
+        if (silent) {
+          if (stillSameContext) {
+            autoSaveError.value = errMessage;
+            flushLocalDraft();
+          }
+        } else {
+          ElMessage.error(errMessage);
+        }
         return false;
       } finally {
         saving.value = false;
+        autoSaving.value = false;
         activeSavePromise = null;
+        if (shouldRescheduleAfterSave && !autoSavePaused.value && !conflictDialogVisible.value) {
+          scheduleAutoSave();
+        }
       }
     };
 
@@ -460,16 +751,22 @@ export const useNotesStore = defineStore("notes", () => {
   }
 
   /**
-   * 冲突解决分支 1：加载云端最新版本，放弃本地冲突修改。
+   * 冲突解决分支 1：加载云端最新版本，放弃本地冲突修改并恢复自动保存。
    */
   async function resolveConflictUseServer(): Promise<void> {
     if (!conflictData.value) return;
     const serverNote = conflictData.value.server_note;
+    cancelAutoSave();
+    cancelLocalDraftTimer();
     activeNote.value = serverNote;
     syncDraft(serverNote);
     lastSavedAt.value = serverNote.updated_at;
     conflictDialogVisible.value = false;
     conflictData.value = null;
+    pendingRecoveryDraft.value = null;
+    autoSavePaused.value = false;
+    autoSaveError.value = null;
+    removeCurrentNoteDraft(serverNote.id);
     await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
     ElMessage.info("已加载云端最新版本");
   }
@@ -540,8 +837,11 @@ export const useNotesStore = defineStore("notes", () => {
     deleting.value = true;
     try {
       await deleteNoteApi(id);
+      removeCurrentNoteDraft(id);
 
       if (activeNote.value?.id === id) {
+        cancelAutoSave();
+        cancelLocalDraftTimer();
         detailRequestSeq += 1;
         detailLoading.value = false;
         activeNote.value = null;
@@ -549,6 +849,9 @@ export const useNotesStore = defineStore("notes", () => {
         lastSavedAt.value = null;
         conflictDialogVisible.value = false;
         conflictData.value = null;
+        pendingRecoveryDraft.value = null;
+        autoSavePaused.value = false;
+        autoSaveError.value = null;
         if (mobileTab.value === "editor") {
           mobileTab.value = "list";
         }
@@ -626,6 +929,8 @@ export const useNotesStore = defineStore("notes", () => {
    * 登出时清空全部工作台笔记状态。
    */
   function resetState(): void {
+    cancelAutoSave();
+    cancelLocalDraftTimer();
     listRequestSeq += 1;
     detailRequestSeq += 1;
     selectIntentSeq += 1;
@@ -645,6 +950,10 @@ export const useNotesStore = defineStore("notes", () => {
     detailLoading.value = false;
     draft.value = createEmptyDraft();
     saving.value = false;
+    autoSaving.value = false;
+    autoSavePaused.value = false;
+    autoSaveError.value = null;
+    pendingRecoveryDraft.value = null;
     creating.value = false;
     deleting.value = false;
     lastSavedAt.value = null;
@@ -668,6 +977,10 @@ export const useNotesStore = defineStore("notes", () => {
     detailLoading,
     draft,
     saving,
+    autoSaving,
+    autoSavePaused,
+    autoSaveError,
+    pendingRecoveryDraft,
     creating,
     deleting,
     lastSavedAt,
@@ -688,6 +1001,9 @@ export const useNotesStore = defineStore("notes", () => {
     selectNote,
     createNewNote,
     saveActiveNote,
+    applyRecoveryDraft,
+    dismissRecoveryDraft,
+    flushLocalDraft,
     dismissConflict,
     resolveConflictUseServer,
     resolveConflictOverwrite,

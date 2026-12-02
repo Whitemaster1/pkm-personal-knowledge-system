@@ -1,6 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY } from "@/api/http";
+import { clearAllNoteDrafts } from "@/utils/noteDraftStorage";
 import {
   fetchMeApi,
   loginApi,
@@ -59,6 +60,7 @@ export const useAuthStore = defineStore("auth", () => {
     user.value = null;
     localStorage.removeItem(ACCESS_TOKEN_KEY);
     localStorage.removeItem(REFRESH_TOKEN_KEY);
+    clearAllNoteDrafts();
   }
 
   return {

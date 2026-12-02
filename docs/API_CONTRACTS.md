@@ -50,7 +50,7 @@
 | `GET / PATCH /api/auth/me/` | JWT | 获取或更新 `{id, username, email, nickname, bio, auto_tag_on_save, date_joined}` | 已实现 (M1) |
 | `POST /api/auth/change-password/` | JWT | 校验原密码并更新密码 | 已实现 (M1) |
 
-### 2. 笔记、分类、标签与附件（模块 2 · M2 已实现 / M3·M5 规划）
+### 2. 笔记、分类、标签与附件（模块 2 · M2/M3 已实现 · M5 规划）
 
 | 方法与路径 | 鉴权 | 说明 | 状态 |
 |---|---|---|---|
@@ -61,11 +61,11 @@
 | `GET / POST /api/notes/` | JWT | 笔记分页列表（支持 `category`/`include_children`/`tag`/`is_favorite`/`ordering`）与新建 | 已实现 (M2) |
 | `GET / PATCH / DELETE /api/notes/{id}/` | JWT | 详情与更新（返回只读 `category_detail`/`tags_detail`/`content_hash`；`PATCH` 支持 `expected_updated_at` 乐观锁，冲突返 `409 Conflict` + `server_note`；`DELETE` 软删除） | 已实现 (M2) |
 | `POST /api/notes/{id}/favorite/` | JWT | 收藏切换（同时支持无参 Toggle 与传 `{"is_favorite": bool}`） | 已实现 (M2) |
+| `GET / POST / DELETE /api/attachments/` | JWT | 附件分页列表（支持 `?note=`、`?is_image=`）、上传（`multipart/form-data`，≤10MB，扩展名/Pillow 验真，禁止 SVG/HTML/脚本，绑定归属笔记）与删除（`transaction.on_commit` 清理磁盘文件） | 已实现 (M3) |
 
-- 后续阶段规划（M3/M5）：
+- 后续阶段规划（M5）：
   - `GET /api/trash/`、`POST /api/trash/{id}/restore/`、`DELETE /api/trash/{id}/`、`DELETE /api/trash/empty/`（M5）
   - `GET /api/notes/{id}/versions/`、`GET /api/notes/{id}/versions/{vid}/`、`POST /api/notes/{id}/versions/{vid}/restore/`（M5）
-  - `POST / GET / DELETE /api/attachments/`（M3）
 
 ### 3. 搜索、双向链接与知识图谱（模块 3 · M4 规划）
 - `GET /api/search/?q=`
