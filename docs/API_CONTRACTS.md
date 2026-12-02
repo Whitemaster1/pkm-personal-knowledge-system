@@ -67,10 +67,44 @@
   - `GET /api/trash/`、`POST /api/trash/{id}/restore/`、`DELETE /api/trash/{id}/`、`DELETE /api/trash/empty/`（M5）
   - `GET /api/notes/{id}/versions/`、`GET /api/notes/{id}/versions/{vid}/`、`POST /api/notes/{id}/versions/{vid}/restore/`（M5）
 
-### 3. 搜索、双向链接与知识图谱（模块 3 · M4 规划）
-- `GET /api/search/?q=`
-- `GET /api/notes/{id}/backlinks/`
-- `GET /api/graph/`
+### 3. 搜索、双向链接与知识图谱（模块 3 · M4 进行中）
+
+- `GET /api/notes/titles/?q=`（JWT）：轻量返回当前用户未删除笔记的 `{id, title}` 列表（支持 `?q=` 模糊过滤，按 `updated_at` 倒序，最多返回 50 条，不分页），供编辑器 `[[` 双链输入联想使用。
+- `GET /api/search/`（JWT）：全文搜索（分页，使用 `StandardPagination`）。
+  - 查询参数：`q`（关键词，支持空格分词）、`category`（分类 ID）、`include_children`（`true`/`false`，默认 `false`）、`tag`（标签 ID）、`is_favorite`（`true`/`false`）、`page`、`page_size`。
+  - 排序规则：标题命中优先于正文命中，同权重按 `-updated_at` 排序；严格过滤 `owner=request.user` 与 `is_deleted=False`。
+  - 每条结果结构：
+    ```json
+    {
+      "id": 12,
+      "title": "笔记标题",
+      "title_highlighted": "笔记<mark>标题</mark>",
+      "snippet": "...包含<mark>关键词</mark>的上下文摘要...",
+      "match_count": 2,
+      "category_detail": {"id": 1, "name": "分类"},
+      "tags_detail": [{"id": 2, "name": "标签", "color": "#3B82F6"}],
+      "is_favorite": false,
+      "updated_at": "2026-12-02T10:00:00Z"
+    }
+    ```
+  - 安全要求：所有原始标题与片段文本须先做 HTML 转义，再插入 `<mark>...</mark>` 标签，防止 XSS。
+- `GET /api/notes/{id}/backlinks/`（JWT）：
+  - 校验笔记 `{id}` 归属当前用户且未软删除，否则返回 `404 Not Found`。
+  - 返回结构：`{"note_id": 12, "backlinks": [{"id": 5, "title": "来源笔记", "excerpt": "...[[笔记标题]]...", "updated_at": "..."}], "outlinks": [{"target_id": 8, "target_title": "目标笔记", "exists": true}]}`（所有关联均过滤已软删除与非当前用户笔记）。
+- `GET /api/graph/`（JWT）：
+  - 可选查询参数：`category`（按分类筛选子图）、`include_isolated`（`true`/`false`，默认 `true`）。
+  - 返回当前用户未删除笔记构成的图谱：
+    ```json
+    {
+      "nodes": [
+        {"id": 1, "title": "笔记A", "category_id": 2, "category_name": "入门", "degree": 3, "is_favorite": true, "updated_at": "..."}
+      ],
+      "links": [
+        {"source": 1, "target": 2}
+      ]
+    }
+    ```
+  - 仅包含两端均为未删除且同属当前用户的有效边，去重且不含自环。
 
 ### 4. 分享、导出与批量导入（模块 4 · M6 规划）
 - `POST /api/notes/{id}/share/`、`GET / DELETE /api/shares/`
