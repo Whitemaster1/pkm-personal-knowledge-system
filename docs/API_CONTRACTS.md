@@ -131,11 +131,52 @@
     ```
   - 仅包含两端均为未删除且同属当前用户的有效边，去重且不含自环。
 
-### 4. 分享、导出与批量导入（模块 4 · M6 规划）
-- `POST /api/notes/{id}/share/`、`GET / DELETE /api/shares/`
-- `GET / POST /api/share/{token}/`（公开分享访问与密码校验）
-- `GET /api/notes/{id}/export/md/`、`GET /api/export/zip/`
-- `POST /api/notes/import/`（支持 `.md` / `.zip` / `.pdf`）
+### 4. 分享、导出与批量导入（模块 4 · M6 进行中）
+
+- **公开分享管理（JWT，严格限定 `owner=request.user`，访问他人或已软删除笔记返 `404`）**：
+  - `POST /api/notes/{id}/share/`：为指定未软删除笔记创建或更新公开分享配置。
+    - 请求体（均可选）：`{"is_active": true, "expires_at": "2026-12-31T23:59:59Z" | null, "password": "明文密码" | "" | null}`（传非空字符串设置/更新密码并经 `make_password` 哈希存库；传 `""` 清除密码；省略或传 `null` 保持现有密码不变；新建时使用 `secrets.token_urlsafe(24)` 生成唯一 `token`）。
+    - 返回（`200`/`201`）：`{id, note_id, note_title, token, share_path, has_password, expires_at, is_active, is_expired, view_count, created_at, updated_at}`。
+  - `GET /api/shares/`（不分页，按 `-created_at, -id` 倒序）：列出当前用户全部有效笔记的分享记录。
+  - `PATCH / DELETE /api/shares/{id}/`：更新单条分享的 `is_active` / `expires_at` / `password` 或永久撤销删除（`204`）；越权访问返 `404`。
+- **公开分享访问（匿名 `AllowAny`）**：
+  - `GET /api/share/{token}/` & `POST /api/share/{token}/`：
+    - `token` 不存在、`is_active=False` 或关联笔记已软删除：统一返回 `404 Not Found`；
+    - 已超过 `expires_at`：返回 `410 Gone`（`{"detail": "该分享链接已过期", "code": "share_expired"}`）；
+    - 设有访问密码时：`GET` 不泄露正文，返回 `200 OK` 及 `{"requires_password": true, "title": "...", "expires_at": ..., "author_name": "..."}`；客户端通过 `POST` 提交 `{"password": "..."}` 校验，密码错误返回 `403 Forbidden`（`{"detail": "访问密码错误", "code": "invalid_share_password"}`）；
+    - 校验通过或无密码时：原子递增 `view_count`（`F("view_count") + 1`），返回：
+      ```json
+      {
+        "requires_password": false,
+        "title": "笔记标题",
+        "content": "原始 Markdown 正文",
+        "rendered_html": "经 markdown + bleach 白名单清洗后的安全 HTML",
+        "author_name": "作者昵称或用户名（不暴露邮箱）",
+        "category_name": "分类名或 null",
+        "tags": [{"name": "标签", "color": "#3B82F6"}],
+        "updated_at": "2026-12-06T10:00:00Z",
+        "expires_at": null,
+        "view_count": 5
+      }
+      ```
+    - 安全要求：`rendered_html` 必须经 `bleach.clean` 严格白名单过滤，禁止 `<script>`、`<iframe>`、`on*` 事件属性与 `javascript:` / `data:` 危险协议。
+- **笔记导出（JWT，仅限当前用户未软删除笔记）**：
+  - `GET /api/notes/{id}/export/md/`：导出单篇 UTF-8 `.md`（含 YAML Frontmatter：`title`、`category`、`tags`、`created_at`、`updated_at`），响应头含 RFC 5987 安全 `Content-Disposition` 附件名；越权或已软删除返 `404`。
+  - `GET /api/export/zip/`（可选 `?category=` 与 `?include_children=true/false`）：按分类树目录结构打包未软删除笔记为 `.zip`（重名自动追加序号、严格清洗路径段防穿越；含空分类或未分类归入根目录/`未分类`）。
+- **批量导入（JWT，`multipart/form-data`）**：
+  - `POST /api/notes/import/`：字段 `files`（支持多文件上传，同时兼容单文件字段 `file`）及可选 `category`（须校验归属当前用户，他人分类返 `400`）。支持 `.md` / `.zip` / `.pdf`，单文件 ≤ 10MB；ZIP 须限制最大解压条目数（如 ≤ 200）与最大总解压体积（如 ≤ 30MB）防 Zip Bomb，严格拦截绝对路径与 `..` 路径穿越。
+    - `.md`：解析可选 YAML Frontmatter（`title`/`tags`），自动按同用户 `iexact` 复用/创建标签；
+    - `.zip`：提取其中的 `.md` 文件并按子目录层级自动映射/创建分类树（遵循 10 层上限，忽略 `__MACOSX` 与隐藏文件）；
+    - `.pdf`：使用 `pypdf` 逐页提取文本并转换为 Markdown（若无可选文本则计入 `skipped` 并给出扫描件友好提示）；
+    - 导入后自动触发 M4 `sync_note_links` 与 `resolve_dangling_links` 建立双链，返回 `201 Created`（全跳过/部分失败按明细返回 `200`/`400`）：
+      ```json
+      {
+        "imported_count": 3,
+        "skipped_count": 1,
+        "notes": [{"id": 21, "title": "导入标题", "category_id": 2, "source_file": "a.md"}],
+        "errors": [{"file": "scan.pdf", "reason": "未检测到可提取文本（可能为纯扫描图片 PDF）"}]
+      }
+      ```
 
 ### 5. AI 引擎（模块 5 · M7/M8/M9 规划）
 - `GET /api/ai/status/`
