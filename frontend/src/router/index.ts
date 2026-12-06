@@ -41,6 +41,24 @@ const router = createRouter({
       meta: { requiresAuth: true, title: "回收站" },
     },
     {
+      path: "/shares",
+      name: "shares",
+      component: () => import("@/views/SharesView.vue"),
+      meta: { requiresAuth: true, title: "分享与导入导出" },
+    },
+    {
+      path: "/notes/:id/print",
+      name: "note-print",
+      component: () => import("@/views/PrintNoteView.vue"),
+      meta: { requiresAuth: true, title: "打印预览" },
+    },
+    {
+      path: "/share/:token",
+      name: "share-public",
+      component: () => import("@/views/SharePublicView.vue"),
+      meta: { allowAnonymous: true, title: "公开分享" },
+    },
+    {
       path: "/profile",
       name: "profile",
       component: () => import("@/views/ProfileView.vue"),
@@ -50,6 +68,10 @@ const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
+  if (to.meta.allowAnonymous) {
+    return true;
+  }
+
   const authStore = useAuthStore();
 
   if (authStore.isAuthenticated && !authStore.user) {

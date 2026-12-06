@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   Check,
   Clock,
   Delete,
+  Download,
   Expand,
   Fold,
   Folder,
@@ -14,6 +16,8 @@ import {
   Picture,
   Plus,
   PriceTag,
+  Printer,
+  Share,
   Star,
   StarFilled,
   WarningFilled,
@@ -41,10 +45,12 @@ import {
   type NoteDetail,
   type NoteTitleItem,
 } from "@/api/notes";
+import { exportNoteMarkdownApi } from "@/api/exportImport";
 import { useNotesStore } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 import AttachmentDrawer from "./AttachmentDrawer.vue";
 import BacklinksPanel from "./BacklinksPanel.vue";
+import ShareNoteDialog from "./ShareNoteDialog.vue";
 import VersionHistoryDrawer from "./VersionHistoryDrawer.vue";
 import WikiLinkSuggestPopover from "./WikiLinkSuggestPopover.vue";
 import { sanitizeWikiLinks } from "./wikiLinkSanitizer";
@@ -61,6 +67,7 @@ const emit = defineEmits<{
   createNote: [];
 }>();
 
+const router = useRouter();
 const notesStore = useNotesStore();
 const taxonomyStore = useTaxonomyStore();
 const titleRef = ref<HTMLTextAreaElement | null>(null);
@@ -69,6 +76,8 @@ const toolbarImageInputRef = ref<HTMLInputElement | null>(null);
 const attachmentDrawerVisible = ref(false);
 const attachmentRefreshKey = ref(0);
 const versionDrawerVisible = ref(false);
+const shareDialogVisible = ref(false);
+const exportingMd = ref(false);
 const activeUploadCount = ref(0);
 const uploadingEditorImage = computed(() => activeUploadCount.value > 0);
 const editorPreview = ref(!props.isMobile);
@@ -581,6 +590,7 @@ watch(
     wikiDismissedTriggerFrom = null;
     closeWikiSuggest();
     versionDrawerVisible.value = false;
+    shareDialogVisible.value = false;
   },
 );
 
@@ -898,8 +908,48 @@ async function handleSoftDelete() {
   await notesStore.softDeleteNote(note.id);
 }
 
+async function ensureSyncedBeforeAction(): Promise<boolean> {
+  if (!notesStore.activeNote) return false;
+  if (!notesStore.isDirty) return true;
+  return await notesStore.confirmDiscardOrSave();
+}
+
+async function handleOpenShareDialog() {
+  const ok = await ensureSyncedBeforeAction();
+  if (!ok || !notesStore.activeNote) return;
+  shareDialogVisible.value = true;
+}
+
+async function handleExportMarkdown() {
+  if (exportingMd.value) return;
+  const ok = await ensureSyncedBeforeAction();
+  const note = notesStore.activeNote;
+  if (!ok || !note) return;
+
+  exportingMd.value = true;
+  try {
+    const filename = await exportNoteMarkdownApi(note.id, note.title);
+    ElMessage.success(`已导出 ${filename}`);
+  } catch (err: unknown) {
+    ElMessage.error(extractApiError(err, "导出 Markdown 失败"));
+  } finally {
+    exportingMd.value = false;
+  }
+}
+
+async function handlePrintNote() {
+  const ok = await ensureSyncedBeforeAction();
+  const note = notesStore.activeNote;
+  if (!ok || !note) return;
+  await router.push({ name: "note-print", params: { id: note.id } });
+}
+
 function handleMoreCommand(command: string) {
-  if (command === "trash") {
+  if (command === "export-md") {
+    void handleExportMarkdown();
+  } else if (command === "print") {
+    void handlePrintNote();
+  } else if (command === "trash") {
     void handleSoftDelete();
   }
 }
@@ -1000,6 +1050,17 @@ async function handleVersionRestored(restored: NoteDetail) {
 
         <button
           type="button"
+          class="topbar-action-btn"
+          title="公开分享"
+          aria-label="公开分享"
+          @click="handleOpenShareDialog"
+        >
+          <el-icon><Share /></el-icon>
+          <span class="action-btn-label">分享</span>
+        </button>
+
+        <button
+          type="button"
           class="topbar-icon-btn"
           :class="{
             'is-fav': notesStore.activeNote.is_favorite,
@@ -1051,6 +1112,17 @@ async function handleVersionRestored(restored: NoteDetail) {
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item
+                command="export-md"
+                :icon="Download"
+                :disabled="exportingMd"
+              >
+                导出 Markdown
+              </el-dropdown-item>
+              <el-dropdown-item command="print" :icon="Printer">
+                打印 / 另存为 PDF
+              </el-dropdown-item>
+              <el-dropdown-item
+                divided
                 command="trash"
                 :icon="Delete"
                 :disabled="notesStore.deleting"
@@ -1267,6 +1339,12 @@ async function handleVersionRestored(restored: NoteDetail) {
       :is-dirty="notesStore.isDirty"
       :is-mobile="isMobile"
       @restored="handleVersionRestored"
+    />
+
+    <ShareNoteDialog
+      v-model:visible="shareDialogVisible"
+      :note-id="notesStore.activeNote?.id ?? null"
+      :note-title="activeNoteTitle"
     />
 
     <WikiLinkSuggestPopover

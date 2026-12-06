@@ -12,6 +12,7 @@ import {
   Files,
   Fold,
   Folder,
+  Link,
   Loading,
   Monitor,
   Notebook,
@@ -140,7 +141,7 @@ async function handleResetFilter() {
   emit("selectFilter");
 }
 
-async function handleGoPage(targetName: "search" | "graph" | "trash") {
+async function handleGoPage(targetName: "search" | "graph" | "trash" | "shares") {
   // 仅在手机端收起抽屉，避免 PC 端误触发折叠状态
   if (props.isMobile) {
     emit("collapseSidebar");
@@ -359,6 +360,16 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
         >
           <el-icon class="item-icon"><Delete /></el-icon>
           <span>回收站</span>
+        </button>
+
+        <button
+          type="button"
+          class="quick-item"
+          :class="{ 'is-active': route.name === 'shares' }"
+          @click="handleGoPage('shares')"
+        >
+          <el-icon class="item-icon"><Link /></el-icon>
+          <span>分享与导入导出</span>
         </button>
       </section>
 

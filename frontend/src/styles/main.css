@@ -113,3 +113,14 @@ button[aria-disabled="true"]:active,
 ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(55, 53, 47, 0.28);
 }
+
+@media print {
+  html,
+  body,
+  #app {
+    height: auto !important;
+    min-height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+}
