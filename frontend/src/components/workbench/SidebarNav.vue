@@ -12,6 +12,7 @@ import {
   Files,
   Fold,
   Folder,
+  Loading,
   Monitor,
   Notebook,
   Plus,
@@ -139,7 +140,7 @@ async function handleResetFilter() {
   emit("selectFilter");
 }
 
-async function handleGoPage(targetName: "search" | "graph") {
+async function handleGoPage(targetName: "search" | "graph" | "trash") {
   // 仅在手机端收起抽屉，避免 PC 端误触发折叠状态
   if (props.isMobile) {
     emit("collapseSidebar");
@@ -349,6 +350,16 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
           <el-icon class="item-icon"><Share /></el-icon>
           <span>知识图谱</span>
         </button>
+
+        <button
+          type="button"
+          class="quick-item"
+          :class="{ 'is-active': route.name === 'trash' }"
+          @click="handleGoPage('trash')"
+        >
+          <el-icon class="item-icon"><Delete /></el-icon>
+          <span>回收站</span>
+        </button>
       </section>
 
       <!-- 分类目录树 -->
@@ -525,17 +536,57 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
           <el-skeleton :rows="3" animated />
         </div>
 
+        <div
+          v-else-if="notesStore.notes.length === 0 && notesStore.filterMode === 'favorite'"
+          class="doc-empty-card is-favorite"
+        >
+          <el-icon class="doc-empty-icon"><Star /></el-icon>
+          <p class="doc-empty-title">暂无收藏笔记</p>
+          <p class="doc-empty-desc">
+            点击笔记旁的星标按钮，即可将常用文档固定到「我的收藏」
+          </p>
+          <div class="doc-empty-actions">
+            <el-button
+              type="primary"
+              plain
+              size="small"
+              @click="handleResetFilter"
+            >
+              查看全部笔记
+            </el-button>
+            <el-button
+              link
+              size="small"
+              type="primary"
+              :disabled="notesStore.creating"
+              @click="emit('createNote')"
+            >
+              新建收藏
+            </el-button>
+          </div>
+        </div>
+
         <div v-else-if="notesStore.notes.length === 0" class="empty-tip doc-empty-tip">
           <span>当前视角暂无笔记</span>
-          <el-button
-            link
-            size="small"
-            type="primary"
-            :disabled="notesStore.creating"
-            @click="emit('createNote')"
-          >
-            立即新建
-          </el-button>
+          <div class="doc-empty-inline-actions">
+            <el-button
+              v-if="notesStore.filterMode !== 'all'"
+              link
+              size="small"
+              @click="handleResetFilter"
+            >
+              全部笔记
+            </el-button>
+            <el-button
+              link
+              size="small"
+              type="primary"
+              :disabled="notesStore.creating"
+              @click="emit('createNote')"
+            >
+              立即新建
+            </el-button>
+          </div>
         </div>
 
         <div v-else class="doc-items">
@@ -558,13 +609,25 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
             <button
               type="button"
               class="doc-fav-btn"
-              :class="{ 'is-fav': note.is_favorite }"
-              :title="note.is_favorite ? '取消收藏' : '收藏笔记'"
+              :class="{
+                'is-fav': note.is_favorite,
+                'is-pending': notesStore.isFavoritePending(note.id),
+              }"
+              :disabled="notesStore.isFavoritePending(note.id)"
+              :aria-busy="notesStore.isFavoritePending(note.id)"
+              :title="
+                notesStore.isFavoritePending(note.id)
+                  ? '正在同步收藏状态...'
+                  : note.is_favorite
+                    ? '取消收藏'
+                    : '收藏笔记'
+              "
               :aria-label="note.is_favorite ? '取消收藏' : '收藏笔记'"
               @click.stop="notesStore.toggleFavorite(note.id)"
             >
-              <el-icon>
-                <StarFilled v-if="note.is_favorite" />
+              <el-icon :class="{ 'is-loading': notesStore.isFavoritePending(note.id) }">
+                <Loading v-if="notesStore.isFavoritePending(note.id)" />
+                <StarFilled v-else-if="note.is_favorite" />
                 <Star v-else />
               </el-icon>
             </button>
@@ -1077,13 +1140,19 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 }
 
 .doc-item-row:hover .doc-fav-btn,
-.doc-fav-btn.is-fav {
+.doc-fav-btn.is-fav,
+.doc-fav-btn.is-pending {
   opacity: 1;
 }
 
 .doc-fav-btn.is-fav,
-.doc-fav-btn:hover {
+.doc-fav-btn:hover:not(:disabled) {
   color: #f59e0b;
+}
+
+.doc-fav-btn:disabled {
+  cursor: wait;
+  opacity: 0.72;
 }
 
 .empty-tip {
@@ -1097,6 +1166,62 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+.doc-empty-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.doc-empty-inline-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.doc-empty-card.is-favorite {
+  margin: 4px 2px;
+  padding: 14px 12px;
+  border-radius: 10px;
+  background-color: #fafaf9;
+  border: 1px dashed rgba(55, 53, 47, 0.14);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.doc-empty-icon {
+  font-size: 20px;
+  color: #f59e0b;
+}
+
+.doc-empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #37352f;
+}
+
+.doc-empty-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #787774;
+}
+
+.doc-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.doc-empty-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .sidebar-pagination {

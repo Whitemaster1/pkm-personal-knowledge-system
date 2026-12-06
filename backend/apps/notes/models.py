@@ -12,6 +12,8 @@ from django.db import models
 MAX_CATEGORY_DEPTH = 10
 DEFAULT_NOTE_TITLE = "无标题笔记"
 DEFAULT_TAG_COLOR = "#3B82F6"
+NOTE_MAX_VERSIONS = 50
+TRASH_RETENTION_DAYS = 30
 
 HEX_COLOR_VALIDATOR = RegexValidator(
     regex=r"^#[0-9A-Fa-f]{6}$",
@@ -397,3 +399,46 @@ class NoteLink(models.Model):
 
     def __str__(self) -> str:
         return f"#{self.source_id} -> [[{self.target_title}]]"
+
+
+class NoteVersion(models.Model):
+    """笔记历史版本快照模型（单篇笔记内版本号从 1 递增，上限 NOTE_MAX_VERSIONS）。"""
+
+    note = models.ForeignKey(
+        Note,
+        on_delete=models.CASCADE,
+        related_name="versions",
+        verbose_name="所属笔记",
+    )
+    version_number = models.PositiveIntegerField(verbose_name="版本号")
+    title = models.CharField(max_length=200, verbose_name="快照标题")
+    content = models.TextField(blank=True, default="", verbose_name="快照正文")
+    content_hash = models.CharField(max_length=64, verbose_name="内容哈希")
+    change_summary = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        verbose_name="变更摘要",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
+
+    class Meta:
+        db_table = "notes_noteversion"
+        verbose_name = "笔记版本"
+        verbose_name_plural = "笔记版本"
+        ordering: ClassVar[list[str]] = ["-version_number", "-id"]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(
+                fields=["note", "-version_number"],
+                name="idx_noteversion_note_ver",
+            ),
+        ]
+        constraints: ClassVar[list[models.UniqueConstraint]] = [
+            models.UniqueConstraint(
+                fields=["note", "version_number"],
+                name="uniq_noteversion_note_ver",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Note#{self.note_id} v{self.version_number}"

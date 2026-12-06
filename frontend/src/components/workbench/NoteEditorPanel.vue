@@ -3,10 +3,12 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   Check,
+  Clock,
   Delete,
   Expand,
   Fold,
   Folder,
+  Loading,
   MoreFilled,
   Paperclip,
   Picture,
@@ -36,12 +38,14 @@ import {
   fetchNoteTitlesApi,
   formatDateTime,
   getIndexStatusMeta,
+  type NoteDetail,
   type NoteTitleItem,
 } from "@/api/notes";
 import { useNotesStore } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 import AttachmentDrawer from "./AttachmentDrawer.vue";
 import BacklinksPanel from "./BacklinksPanel.vue";
+import VersionHistoryDrawer from "./VersionHistoryDrawer.vue";
 import WikiLinkSuggestPopover from "./WikiLinkSuggestPopover.vue";
 import { sanitizeWikiLinks } from "./wikiLinkSanitizer";
 
@@ -64,6 +68,7 @@ const mdEditorRef = ref<ExposeParam | null>(null);
 const toolbarImageInputRef = ref<HTMLInputElement | null>(null);
 const attachmentDrawerVisible = ref(false);
 const attachmentRefreshKey = ref(0);
+const versionDrawerVisible = ref(false);
 const activeUploadCount = ref(0);
 const uploadingEditorImage = computed(() => activeUploadCount.value > 0);
 const editorPreview = ref(!props.isMobile);
@@ -575,6 +580,7 @@ watch(
   () => {
     wikiDismissedTriggerFrom = null;
     closeWikiSuggest();
+    versionDrawerVisible.value = false;
   },
 );
 
@@ -903,6 +909,14 @@ function handleConflictVisibleChange(visible: boolean) {
     notesStore.dismissConflict();
   }
 }
+
+async function handleVersionRestored(restored: NoteDetail) {
+  closeWikiSuggest();
+  await notesStore.applyRestoredVersion(restored);
+  backlinksRefreshKey.value += 1;
+  await nextTick();
+  adjustTitleHeight();
+}
 </script>
 
 <template>
@@ -975,14 +989,39 @@ function handleConflictVisibleChange(visible: boolean) {
 
         <button
           type="button"
+          class="topbar-action-btn"
+          title="版本历史"
+          aria-label="版本历史"
+          @click="versionDrawerVisible = true"
+        >
+          <el-icon><Clock /></el-icon>
+          <span class="action-btn-label">历史</span>
+        </button>
+
+        <button
+          type="button"
           class="topbar-icon-btn"
-          :class="{ 'is-fav': notesStore.activeNote.is_favorite }"
-          :title="notesStore.activeNote.is_favorite ? '取消收藏' : '收藏笔记'"
+          :class="{
+            'is-fav': notesStore.activeNote.is_favorite,
+            'is-pending': notesStore.isFavoritePending(notesStore.activeNote.id),
+          }"
+          :disabled="notesStore.isFavoritePending(notesStore.activeNote.id)"
+          :aria-busy="notesStore.isFavoritePending(notesStore.activeNote.id)"
+          :title="
+            notesStore.isFavoritePending(notesStore.activeNote.id)
+              ? '正在同步收藏状态...'
+              : notesStore.activeNote.is_favorite
+                ? '取消收藏'
+                : '收藏笔记'
+          "
           :aria-label="notesStore.activeNote.is_favorite ? '取消收藏' : '收藏笔记'"
           @click="notesStore.toggleFavorite(notesStore.activeNote.id)"
         >
-          <el-icon>
-            <StarFilled v-if="notesStore.activeNote.is_favorite" />
+          <el-icon
+            :class="{ 'is-loading': notesStore.isFavoritePending(notesStore.activeNote.id) }"
+          >
+            <Loading v-if="notesStore.isFavoritePending(notesStore.activeNote.id)" />
+            <StarFilled v-else-if="notesStore.activeNote.is_favorite" />
             <Star v-else />
           </el-icon>
         </button>
@@ -1220,6 +1259,16 @@ function handleConflictVisibleChange(visible: boolean) {
       @insert-markdown="insertMarkdownIntoEditor"
     />
 
+    <VersionHistoryDrawer
+      v-model:visible="versionDrawerVisible"
+      :note-id="notesStore.activeNote?.id ?? null"
+      :note-title="activeNoteTitle"
+      :note-updated-at="notesStore.activeNote?.updated_at ?? null"
+      :is-dirty="notesStore.isDirty"
+      :is-mobile="isMobile"
+      @restored="handleVersionRestored"
+    />
+
     <WikiLinkSuggestPopover
       :visible="wikiSuggestVisible"
       :top="wikiSuggestPosition.top"
@@ -1355,14 +1404,19 @@ function handleConflictVisibleChange(visible: boolean) {
   padding: 0;
 }
 
-.sidebar-toggle-btn:hover,
-.topbar-icon-btn:hover {
+.sidebar-toggle-btn:hover:not(:disabled),
+.topbar-icon-btn:hover:not(:disabled) {
   background-color: rgba(55, 53, 47, 0.06);
   color: #2f2e2a;
 }
 
 .topbar-icon-btn.is-fav {
   color: #f59e0b;
+}
+
+.topbar-icon-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .topbar-action-btn {

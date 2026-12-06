@@ -2,7 +2,7 @@
 
 from django.contrib import admin
 
-from apps.notes.models import Category, Note, NoteLink, Tag
+from apps.notes.models import Category, Note, NoteLink, NoteVersion, Tag
 
 
 @admin.register(Category)
@@ -64,4 +64,30 @@ class NoteLinkAdmin(admin.ModelAdmin):
     )
     raw_id_fields = ("source", "target")
     readonly_fields = ("created_at",)
+    ordering = ("-created_at", "-id")
+
+
+@admin.register(NoteVersion)
+class NoteVersionAdmin(admin.ModelAdmin):
+    """笔记历史版本后台管理视图。"""
+
+    list_display = (
+        "id",
+        "note",
+        "version_number",
+        "title",
+        "change_summary",
+        "created_at",
+    )
+    list_select_related = ("note", "note__owner")
+    list_filter = ("created_at",)
+    search_fields = (
+        "title",
+        "change_summary",
+        "content_hash",
+        "note__title",
+        "note__owner__username",
+    )
+    raw_id_fields = ("note",)
+    readonly_fields = ("content_hash", "created_at")
     ordering = ("-created_at", "-id")

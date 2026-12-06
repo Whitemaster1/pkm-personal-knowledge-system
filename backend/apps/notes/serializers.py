@@ -10,7 +10,9 @@ from apps.notes.models import (
     HEX_COLOR_VALIDATOR,
     Category,
     Note,
+    NoteVersion,
     Tag,
+    compute_note_content_hash,
     validate_category_parent,
 )
 from apps.notes.services.links import (
@@ -18,6 +20,14 @@ from apps.notes.services.links import (
     sync_note_links,
     unbind_mismatched_target_links,
 )
+from apps.notes.services.trash import calculate_days_remaining
+from apps.notes.services.versions import record_note_version_on_update
+
+
+def build_note_excerpt(content: str) -> str:
+    """压缩空白与换行后截取正文前 120 个字符作为摘要。"""
+    normalized = " ".join((content or "").split())
+    return normalized[:120]
 
 
 class ScopedCategoryField(serializers.PrimaryKeyRelatedField):
@@ -239,8 +249,7 @@ class NoteListSerializer(serializers.ModelSerializer):
 
     def get_excerpt(self, obj: Note) -> str:
         """压缩空白与换行后截取正文前 120 个字符作为摘要。"""
-        normalized = " ".join((obj.content or "").split())
-        return normalized[:120]
+        return build_note_excerpt(obj.content)
 
 
 class NoteDetailSerializer(serializers.ModelSerializer):
@@ -327,11 +336,16 @@ class NoteDetailSerializer(serializers.ModelSerializer):
         return note
 
     def update(self, instance: Note, validated_data: dict) -> Note:
-        """更新笔记，显式剔除 expected_updated_at、同步 M2M 标签与双向链接。"""
+        """更新笔记，显式剔除 expected_updated_at、同步 M2M 标签、版本快照与双向链接。"""
         validated_data.pop("expected_updated_at", None)
         tags = validated_data.pop("tags", None)
-        old_title_norm = (instance.title or "").strip()
-        old_content = instance.content
+        old_title_raw = instance.title
+        old_title_norm = (old_title_raw or "").strip()
+        old_content = instance.content or ""
+        old_content_hash = compute_note_content_hash(
+            old_title_norm or DEFAULT_NOTE_TITLE,
+            old_content,
+        )
 
         with transaction.atomic():
             for attr, val in validated_data.items():
@@ -339,6 +353,14 @@ class NoteDetailSerializer(serializers.ModelSerializer):
             instance.save()
             if tags is not None:
                 instance.tags.set(tags)
+
+            record_note_version_on_update(
+                instance,
+                old_title=old_title_norm or DEFAULT_NOTE_TITLE,
+                old_content=old_content,
+                old_content_hash=old_content_hash,
+                change_summary="内容更新",
+            )
 
             new_title_norm = (instance.title or "").strip()
             title_changed = new_title_norm != old_title_norm
@@ -438,3 +460,96 @@ class NoteGraphResponseSerializer(serializers.Serializer):
 
     nodes = GraphNodeSerializer(many=True)
     links = GraphLinkSerializer(many=True)
+
+
+class TrashNoteSerializer(serializers.ModelSerializer):
+    """回收站分页列表只读序列化器。"""
+
+    excerpt = serializers.SerializerMethodField()
+    category_detail = CategoryBriefSerializer(
+        source="category",
+        read_only=True,
+        allow_null=True,
+    )
+    tags_detail = TagBriefSerializer(source="tags", many=True, read_only=True)
+    days_remaining = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Note
+        fields = (
+            "id",
+            "title",
+            "excerpt",
+            "category_detail",
+            "tags_detail",
+            "is_favorite",
+            "deleted_at",
+            "days_remaining",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+    def get_excerpt(self, obj: Note) -> str:
+        """压缩空白与换行后截取正文前 120 个字符作为摘要。"""
+        return build_note_excerpt(obj.content)
+
+    def get_days_remaining(self, obj: Note) -> int:
+        """计算该软删除笔记的剩余保留天数。"""
+        return calculate_days_remaining(
+            obj.deleted_at,
+            now=self.context.get("now"),
+        )
+
+
+class TrashEmptyResponseSerializer(serializers.Serializer):
+    """清空回收站响应结构声明。"""
+
+    deleted_count = serializers.IntegerField()
+
+
+class NoteVersionListItemSerializer(serializers.ModelSerializer):
+    """笔记历史版本列表轻量条目序列化器。"""
+
+    class Meta:
+        model = NoteVersion
+        fields = (
+            "id",
+            "version_number",
+            "title",
+            "content_hash",
+            "change_summary",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class NoteDiffLineSerializer(serializers.Serializer):
+    """版本行级 Diff 单行结构声明。"""
+
+    type = serializers.ChoiceField(choices=("equal", "insert", "delete"))
+    text = serializers.CharField(allow_blank=True)
+    old_line = serializers.IntegerField(allow_null=True)
+    new_line = serializers.IntegerField(allow_null=True)
+
+
+class NoteDiffStatsSerializer(serializers.Serializer):
+    """版本行级 Diff 变更行统计声明。"""
+
+    added = serializers.IntegerField()
+    removed = serializers.IntegerField()
+
+
+class NoteVersionDetailSerializer(serializers.Serializer):
+    """版本详情与行级 Diff 对比响应结构声明。"""
+
+    id = serializers.IntegerField()
+    note_id = serializers.IntegerField()
+    version_number = serializers.IntegerField()
+    title = serializers.CharField()
+    content = serializers.CharField(allow_blank=True)
+    content_hash = serializers.CharField()
+    change_summary = serializers.CharField(allow_blank=True)
+    created_at = serializers.DateTimeField()
+    current_title = serializers.CharField()
+    diff_lines = NoteDiffLineSerializer(many=True)
+    diff_stats = NoteDiffStatsSerializer()

@@ -35,6 +35,12 @@ const router = createRouter({
       meta: { requiresAuth: true, title: "知识图谱" },
     },
     {
+      path: "/trash",
+      name: "trash",
+      component: () => import("@/views/TrashView.vue"),
+      meta: { requiresAuth: true, title: "回收站" },
+    },
+    {
       path: "/profile",
       name: "profile",
       component: () => import("@/views/ProfileView.vue"),

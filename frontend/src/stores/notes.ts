@@ -99,9 +99,24 @@ export const useNotesStore = defineStore("notes", () => {
   let detailRequestSeq = 0;
   let selectIntentSeq = 0;
   const pendingFavorites = new Map<number, Promise<void>>();
+  const pendingFavoriteIds = ref<Set<number>>(new Set());
   let activeSavePromise: Promise<boolean> | null = null;
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
   let localDraftTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function isFavoritePending(id: number): boolean {
+    return pendingFavoriteIds.value.has(id);
+  }
+
+  function setFavoritePending(id: number, pending: boolean): void {
+    const next = new Set(pendingFavoriteIds.value);
+    if (pending) {
+      next.add(id);
+    } else {
+      next.delete(id);
+    }
+    pendingFavoriteIds.value = next;
+  }
 
   /**
    * 深度对比草稿四字段（title、content、category、排序后的 tags）与已加载服务端快照。
@@ -812,9 +827,13 @@ export const useNotesStore = defineStore("notes", () => {
 
     let task!: Promise<void>;
     const run = async (): Promise<void> => {
+      setFavoritePending(id, true);
       try {
         if (activeNote.value?.id === id && activeSavePromise) {
           await activeSavePromise;
+        }
+        if (!authStore.isAuthenticated) {
+          return;
         }
 
         const res = await toggleNoteFavoriteApi(id);
@@ -831,12 +850,43 @@ export const useNotesStore = defineStore("notes", () => {
           lastSavedAt.value = res.updated_at;
         }
 
+        ElMessage.success(res.is_favorite ? "已添加到我的收藏" : "已取消收藏");
+
         if (filterMode.value === "favorite" && !res.is_favorite) {
+          const prevLen = notes.value.length;
+          notes.value = notes.value.filter((item) => item.id !== id);
+          if (notes.value.length < prevLen) {
+            total.value = Math.max(0, total.value - 1);
+          }
+          if (notes.value.length === 0 && page.value > 1) {
+            page.value -= 1;
+          }
+          await loadNotes();
+        } else if (
+          filterMode.value === "favorite" &&
+          res.is_favorite &&
+          !notes.value.some((item) => item.id === id)
+        ) {
           await loadNotes();
         }
       } catch (err: unknown) {
-        ElMessage.error(extractApiError(err, "更新收藏状态失败"));
+        if (axios.isAxiosError(err) && err.response?.status === 404) {
+          ElMessage.warning("该笔记不存在或已被删除");
+          removeCurrentNoteDraft(id);
+          if (activeNote.value?.id === id) {
+            cancelAutoSave();
+            cancelLocalDraftTimer();
+            activeNote.value = null;
+            syncDraft(null);
+            lastSavedAt.value = null;
+            pendingRecoveryDraft.value = null;
+          }
+          await loadNotes();
+        } else {
+          ElMessage.error(extractApiError(err, "更新收藏状态失败"));
+        }
       } finally {
+        setFavoritePending(id, false);
         if (pendingFavorites.get(id) === task) {
           pendingFavorites.delete(id);
         }
@@ -849,10 +899,51 @@ export const useNotesStore = defineStore("notes", () => {
   }
 
   /**
+   * 版本历史回滚成功后，将服务端返回的最新笔记详情同步至工作台编辑态、草稿缓存与列表/分类树。
+   */
+  async function applyRestoredVersion(restored: NoteDetail): Promise<void> {
+    cancelAutoSave();
+    cancelLocalDraftTimer();
+    detailRequestSeq += 1;
+    detailLoading.value = false;
+    removeCurrentNoteDraft(restored.id);
+
+    if (activeNote.value?.id === restored.id) {
+      activeNote.value = restored;
+      syncDraft(restored);
+      lastSavedAt.value = restored.updated_at;
+      conflictDialogVisible.value = false;
+      conflictData.value = null;
+      pendingRecoveryDraft.value = null;
+      autoSavePaused.value = false;
+      autoSaveError.value = null;
+    }
+
+    const listItem = notes.value.find((item) => item.id === restored.id);
+    if (listItem) {
+      listItem.title = restored.title;
+      listItem.category = restored.category;
+      listItem.category_detail = restored.category_detail;
+      listItem.tags = [...restored.tags];
+      listItem.tags_detail = [...restored.tags_detail];
+      listItem.is_favorite = restored.is_favorite;
+      listItem.index_status = restored.index_status;
+      listItem.updated_at = restored.updated_at;
+    }
+
+    await Promise.all([loadNotes(), taxonomyStore.loadTaxonomy()]);
+  }
+
+  /**
    * 软删除笔记：删除末页最后一条时主动回退 page - 1，并依赖 loadNotes 空页兜底。
    */
   async function softDeleteNote(id: number): Promise<boolean> {
     if (deleting.value) return false;
+
+    const wasActive = activeNote.value?.id === id;
+    if (wasActive) {
+      cancelAutoSave();
+    }
 
     deleting.value = true;
     try {
@@ -877,7 +968,8 @@ export const useNotesStore = defineStore("notes", () => {
         }
       }
 
-      if (notes.value.length <= 1 && page.value > 1) {
+      const wasInCurrentList = notes.value.some((item) => item.id === id);
+      if (wasInCurrentList && notes.value.length <= 1 && page.value > 1) {
         page.value -= 1;
       }
 
@@ -885,6 +977,9 @@ export const useNotesStore = defineStore("notes", () => {
       ElMessage.success("笔记已移入回收站");
       return true;
     } catch (err: unknown) {
+      if (wasActive && activeNote.value?.id === id && isDirty.value) {
+        scheduleAutoSave();
+      }
       ElMessage.error(extractApiError(err, "删除笔记失败"));
       return false;
     } finally {
@@ -955,6 +1050,7 @@ export const useNotesStore = defineStore("notes", () => {
     detailRequestSeq += 1;
     selectIntentSeq += 1;
     pendingFavorites.clear();
+    pendingFavoriteIds.value = new Set();
     activeSavePromise = null;
     notes.value = [];
     total.value = 0;
@@ -1028,7 +1124,9 @@ export const useNotesStore = defineStore("notes", () => {
     dismissConflict,
     resolveConflictUseServer,
     resolveConflictOverwrite,
+    isFavoritePending,
     toggleFavorite,
+    applyRestoredVersion,
     softDeleteNote,
     syncAfterCategoryDeleted,
     syncAfterTagMutated,

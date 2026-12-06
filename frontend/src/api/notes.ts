@@ -99,6 +99,11 @@ export interface PaginatedResponse<T> {
   results: T[];
 }
 
+export interface PaginationQueryParams {
+  page?: number;
+  page_size?: number;
+}
+
 export interface NoteQueryParams {
   category?: number | "unclassified" | "null" | "0";
   include_children?: boolean;

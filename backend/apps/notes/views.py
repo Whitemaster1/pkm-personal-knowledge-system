@@ -4,9 +4,10 @@ from datetime import UTC
 
 from django.db import transaction
 from django.db.models import Count, Q
+from django.http import Http404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema
-from rest_framework import serializers, status
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import GenericAPIView, get_object_or_404
@@ -15,7 +16,7 @@ from rest_framework.response import Response
 from apps.common.pagination import StandardPagination
 from apps.common.views import OwnerScopedViewSet
 from apps.notes.filters import CategoryFilter, NoteFilter, TagFilter
-from apps.notes.models import Category, Note, Tag
+from apps.notes.models import Category, Note, NoteVersion, Tag
 from apps.notes.serializers import (
     CategorySerializer,
     CategoryTreeNodeSerializer,
@@ -27,11 +28,21 @@ from apps.notes.serializers import (
     NoteListSerializer,
     NoteSearchResultSerializer,
     NoteTitleItemSerializer,
+    NoteVersionDetailSerializer,
+    NoteVersionListItemSerializer,
     TagSerializer,
+    TrashEmptyResponseSerializer,
+    TrashNoteSerializer,
 )
 from apps.notes.services.graph import get_knowledge_graph, get_note_backlinks
 from apps.notes.services.links import unbind_target_links
 from apps.notes.services.search import build_search_results, search_notes_queryset
+from apps.notes.services.trash import (
+    empty_user_trash,
+    permanently_delete_trashed_note,
+    restore_trashed_note,
+)
+from apps.notes.services.versions import build_version_diff, restore_note_version
 
 
 class CategoryViewSet(OwnerScopedViewSet):
@@ -529,3 +540,199 @@ class NoteGraphView(GenericAPIView):
             include_isolated_raw=request.query_params.get("include_isolated"),
         )
         return Response(data, status=status.HTTP_200_OK)
+
+
+_MAX_SQLITE_INT64 = 9_223_372_036_854_775_807
+
+
+def _parse_int64_pk(*raw_values: int | str | None) -> tuple[int, ...]:
+    """解析并拦截非正整数或超出 64 位有符号整数范围的路径参数，避免 500 错误。"""
+    parsed: list[int] = []
+    for raw in raw_values:
+        if isinstance(raw, bool) or raw is None:
+            raise Http404
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text.isascii() or not text.isdigit() or len(text) > 20:
+                raise Http404
+            val = int(text)
+        elif isinstance(raw, int):
+            val = raw
+        else:
+            raise Http404
+        if val < 1 or val > _MAX_SQLITE_INT64:
+            raise Http404
+        parsed.append(val)
+    return tuple(parsed)
+
+
+def _validate_int64_pk(*values: int) -> None:
+    """拦截超出 64 位有符号正整数范围的路径参数，避免 SQLite 触发 OverflowError。"""
+    _parse_int64_pk(*values)
+
+
+class TrashViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    """回收站视图集：支持分页列表、恢复、单篇彻底删除与一键清空。"""
+
+    queryset = Note.objects.all()
+    pagination_class = StandardPagination
+    filter_backends = ()
+
+    def get_serializer_class(self):
+        if self.action == "restore":
+            return NoteDetailSerializer
+        if self.action == "empty":
+            return TrashEmptyResponseSerializer
+        return TrashNoteSerializer
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context["now"] = timezone.now()
+        return context
+
+    def get_queryset(self):
+        """防御匿名/Schema 生成请求，仅返回当前用户的已软删除笔记。"""
+        if (
+            getattr(self, "swagger_fake_view", False)
+            or not self.request.user.is_authenticated
+        ):
+            return self.queryset.none()
+        return (
+            Note.objects.filter(owner=self.request.user, is_deleted=True)
+            .select_related("category")
+            .prefetch_related("tags")
+            .order_by("-deleted_at", "-id")
+        )
+
+    @extend_schema(
+        summary="获取回收站列表",
+        responses={200: TrashNoteSerializer(many=True)},
+    )
+    def list(self, request, *args, **kwargs):
+        """分页返回当前用户的软删除笔记列表。"""
+        return super().list(request, *args, **kwargs)
+
+    @extend_schema(
+        summary="清空回收站",
+        request=None,
+        responses={200: TrashEmptyResponseSerializer},
+    )
+    @action(detail=False, methods=["delete"], url_path="empty")
+    def empty(self, request):
+        """物理删除当前用户回收站中的全部软删除笔记。"""
+        deleted_count = empty_user_trash(request.user)
+        return Response(
+            {"deleted_count": deleted_count},
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        summary="恢复回收站笔记",
+        request=None,
+        responses={200: NoteDetailSerializer},
+    )
+    @action(detail=True, methods=["post"], url_path="restore")
+    def restore(self, request, pk=None):
+        """恢复单篇软删除笔记并联动重建 M4 双向链接。"""
+        (note_pk,) = _parse_int64_pk(pk)
+        restored_note = restore_trashed_note(request.user, note_pk)
+        serializer = self.get_serializer(restored_note)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="彻底物理删除笔记",
+        responses={204: None},
+    )
+    def destroy(self, request, pk=None):
+        """彻底物理删除单篇软删除笔记，级联清理版本与双链并保留附件。"""
+        (note_pk,) = _parse_int64_pk(pk)
+        permanently_delete_trashed_note(request.user, note_pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class NoteVersionListView(GenericAPIView):
+    """笔记历史版本列表接口（不分页，按版本号倒序，严格限定未软删除的归属笔记）。"""
+
+    serializer_class = NoteVersionListItemSerializer
+    pagination_class = None
+    filter_backends = ()
+
+    def get_queryset(self):
+        """防御 Schema 生成期访问，仅返回空基准查询集。"""
+        return NoteVersion.objects.none()
+
+    @extend_schema(
+        summary="获取笔记历史版本列表",
+        responses={200: NoteVersionListItemSerializer(many=True)},
+    )
+    def get(self, request, id: int):
+        """返回指定活跃笔记的历史版本元信息列表。"""
+        _validate_int64_pk(id)
+        note = get_object_or_404(Note, pk=id, owner=request.user, is_deleted=False)
+        versions = NoteVersion.objects.filter(note=note).order_by(
+            "-version_number", "-id"
+        )
+        serializer = self.get_serializer(versions, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class NoteVersionDetailView(GenericAPIView):
+    """笔记历史版本详情与行级 Diff 对比接口。"""
+
+    serializer_class = NoteVersionDetailSerializer
+    pagination_class = None
+    filter_backends = ()
+
+    def get_queryset(self):
+        """防御 Schema 生成期访问，仅返回空基准查询集。"""
+        return NoteVersion.objects.none()
+
+    @extend_schema(
+        summary="获取版本详情与行级 Diff",
+        responses={200: NoteVersionDetailSerializer},
+    )
+    def get(self, request, id: int, vid: int):
+        """返回指定历史快照全文及其与当前笔记正文的 1-based 行级 Diff。"""
+        _validate_int64_pk(id, vid)
+        note = get_object_or_404(Note, pk=id, owner=request.user, is_deleted=False)
+        version = get_object_or_404(NoteVersion, pk=vid, note=note)
+        diff_lines, diff_stats = build_version_diff(version.content, note.content)
+        payload = {
+            "id": version.id,
+            "note_id": note.id,
+            "version_number": version.version_number,
+            "title": version.title,
+            "content": version.content,
+            "content_hash": version.content_hash,
+            "change_summary": version.change_summary,
+            "created_at": version.created_at,
+            "current_title": note.title,
+            "diff_lines": diff_lines,
+            "diff_stats": diff_stats,
+        }
+        serializer = self.get_serializer(payload)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class NoteVersionRestoreView(GenericAPIView):
+    """笔记版本可逆回滚接口。"""
+
+    serializer_class = NoteDetailSerializer
+    pagination_class = None
+    filter_backends = ()
+
+    def get_queryset(self):
+        """防御 Schema 生成期访问，仅返回空基准查询集。"""
+        return NoteVersion.objects.none()
+
+    @extend_schema(
+        summary="回滚笔记至指定历史版本",
+        request=None,
+        responses={200: NoteDetailSerializer},
+    )
+    def post(self, request, id: int, vid: int):
+        """将指定活跃笔记安全回滚到历史版本，自动备份当前态并重建双链。"""
+        _validate_int64_pk(id, vid)
+        restored_note = restore_note_version(request.user, id, vid)
+        serializer = self.get_serializer(restored_note)
+        return Response(serializer.data, status=status.HTTP_200_OK)
