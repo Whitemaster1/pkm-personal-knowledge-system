@@ -135,6 +135,9 @@ LLM_BASE_URL = env("LLM_BASE_URL", default="")
 LLM_MODEL = env("LLM_MODEL", default="")
 EMBEDDING_MODEL = env("EMBEDDING_MODEL", default="")
 VISION_MODEL = env("VISION_MODEL", default="")
+CHROMA_PERSIST_DIR = env("CHROMA_PERSIST_DIR", default=str(BASE_DIR / "chroma_data"))
+AI_INDEX_SYNC = env.bool("AI_INDEX_SYNC", default=False)
+AI_REQUEST_TIMEOUT = env.int("AI_REQUEST_TIMEOUT", default=60)
 
 # 附件限制
 MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024  # 10 MB

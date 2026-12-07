@@ -19,12 +19,12 @@ urlpatterns = [
     path("api/schema/", SpectacularAPIView.as_view(), name="api-schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="api-schema"), name="api-docs"),
     path("api/redoc/", SpectacularRedocView.as_view(url_name="api-schema"), name="api-redoc"),
-    # 各业务模块路由挂载（M1~M8 逐步填充；sharing 前置以防 notes/import/ 被 NoteViewSet pk 吞噬）
+    # 各业务模块路由挂载（M1~M8 逐步填充；sharing 与 ai 前置以防 notes 子路径被 NoteViewSet pk 吞噬）
     path("api/", include("apps.accounts.urls")),
     path("api/", include("apps.sharing.urls")),
+    path("api/", include("apps.ai.urls")),
     path("api/", include("apps.notes.urls")),
     path("api/", include("apps.attachments.urls")),
-    path("api/", include("apps.ai.urls")),
 ]
 
 if settings.DEBUG:

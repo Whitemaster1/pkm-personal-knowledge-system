@@ -178,12 +178,47 @@
       }
       ```
 
-### 5. AI 引擎（模块 5 · M7/M8/M9 规划）
-- `GET /api/ai/status/`
-- `POST /api/ai/ask/`（SSE 流式 RAG 问答，支持多轮上下文与分类/标签范围过滤）
-- `GET /api/ai/logs/`、`POST /api/ai/logs/{id}/feedback/`
-- `POST /api/notes/{id}/reindex/`
-- `POST /api/notes/{id}/suggest-tags/`（已有标签优先）
-- `GET /api/notes/{id}/related/`（语义关联推荐，联动双链）
-- `POST /api/notes/from-image/`（混合拍照识图：RapidOCR + 公式自动/手动升级 Vision LLM）
-- `POST /api/notes/{id}/reocr-vision/`（AI 高精度重识）
+### 5. AI 引擎（模块 5 · M7 进行中 · M8/M9 规划）
+
+- **AI 状态与索引统计（M7 进行中）**：
+  - `GET /api/ai/status/`（JWT）：返回当前 AI 配置状态与当前用户活跃笔记索引统计（未配置 Key 时正常返回 `200`，绝不报错）：
+    ```json
+    {
+      "configured": false,
+      "llm_model": "",
+      "embedding_model": "",
+      "base_url_configured": false,
+      "message": "未配置 LLM_API_KEY，当前处于无 AI 降级模式",
+      "index_stats": {"total": 12, "completed": 0, "pending": 12, "processing": 0, "failed": 0}
+    }
+    ```
+  - `POST /api/notes/{id}/reindex/`（JWT）：校验笔记归属当前用户且未软删除（否则返回 `404`；非正整数/超 64 位整数 pk 返 `404`）；当 `ai_configured == false` 时返回 `503 Service Unavailable`（`{"detail": "AI 服务未配置，请先配置 LLM_API_KEY", "code": "ai_not_configured"}`）；已配置时触发该笔记分块与 ChromaDB 向量重建（更新 `index_status`），返回 `200`/`202` 及 `{"note_id": 12, "index_status": "pending" | "completed" | "failed", "index_error": ""}`。
+- **混合检索 RAG 流式问答与可观测性（M7 进行中）**：
+  - `POST /api/ai/ask/`（JWT）：
+    - 请求体：
+      ```json
+      {
+        "question": "如何理解梯度下降？",
+        "history": [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}],
+        "category": 2,
+        "include_children": true,
+        "tags": [1, 3],
+        "top_k": 5,
+        "stream": true
+      }
+      ```
+      （校验 `question` 非空且长度 ≤ 2000；`history` 最多取最近 10 轮且校验 `role` 为 `user`/`assistant`；若 `category` 或 `tags` 属于他人返回 `400`；未配置 AI 时返回 `503` `ai_not_configured`。）
+    - 检索隔离：ChromaDB 向量检索（按 `owner_id` 元数据强过滤）+ 纯 Python 中英文 BM25 关键词检索 + RRF（`k=60`）融合排序，严格限定 `owner=request.user` 且 `is_deleted=False`。
+    - 当 `stream=true`（默认）：返回 `text/event-stream` SSE 事件流（`Cache-Control: no-store`）：
+      - `event: trace`：`data: {"retrieval_ms": 18, "scope": {...}, "chunks": [{"citation_index": 1, "note_id": 12, "note_title": "...", "section_path": "原理 > 推导", "snippet": "...", "vector_rank": 1, "bm25_rank": 2, "rrf_score": 0.0325}]}`
+      - `event: delta`：`data: {"content": "流式增量文本"}`
+      - `event: done`：`data: {"log_id": 88, "answer": "完整回答", "citations": [{"index": 1, "note_id": 12, "note_title": "...", "section_path": "..."}], "latency_ms": 1240, "retrieval_ms": 18, "model_name": "..."}`
+      - 发生上游模型异常时发送 `event: error`：`data: {"detail": "友好的错误说明", "code": "ai_upstream_error"}`
+    - 当 `stream=false`：返回 `200 OK` JSON，包含 `{log_id, answer, citations, trace: {retrieval_ms, scope, chunks}, latency_ms, model_name}`。
+  - `GET /api/ai/logs/`（JWT，标准分页 `StandardPagination`）：按 `-created_at, -id` 倒序返回当前用户历史问答日志（含 `id, question, answer, scope_json, retrieved_chunks, citations, model_name, latency_ms, retrieval_ms, feedback, created_at`）。
+  - `POST /api/ai/logs/{id}/feedback/`（JWT）：提交赞/踩反馈 `{"feedback": 1 | -1 | 0}`，仅允许操作本人日志（他人或不存在/非法 pk 返 `404`），返回 `{id, feedback}`。
+- **后续阶段规划（M8/M9）**：
+  - `POST /api/notes/{id}/suggest-tags/`（已有标签优先，M8）
+  - `GET /api/notes/{id}/related/`（语义关联推荐，联动双链，M8）
+  - `POST /api/notes/from-image/`（混合拍照识图：RapidOCR + 公式自动/手动升级 Vision LLM，M8）
+  - `POST /api/notes/{id}/reocr-vision/`（AI 高精度重识，M8）
