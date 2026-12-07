@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type ElTree } from "element-plus";
 import {
   ArrowDown,
+  ChatDotRound,
   Close,
   Delete,
   Document,
@@ -141,7 +142,7 @@ async function handleResetFilter() {
   emit("selectFilter");
 }
 
-async function handleGoPage(targetName: "search" | "graph" | "trash" | "shares") {
+async function handleGoPage(targetName: "search" | "graph" | "ai" | "trash" | "shares") {
   // 仅在手机端收起抽屉，避免 PC 端误触发折叠状态
   if (props.isMobile) {
     emit("collapseSidebar");
@@ -350,6 +351,16 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
         >
           <el-icon class="item-icon"><Share /></el-icon>
           <span>知识图谱</span>
+        </button>
+
+        <button
+          type="button"
+          class="quick-item"
+          :class="{ 'is-active': route.name === 'ai' }"
+          @click="handleGoPage('ai')"
+        >
+          <el-icon class="item-icon"><ChatDotRound /></el-icon>
+          <span>AI 问答</span>
         </button>
 
         <button

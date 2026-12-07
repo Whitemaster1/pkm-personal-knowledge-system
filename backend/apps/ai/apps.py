@@ -7,3 +7,8 @@ class AiConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "apps.ai"
     verbose_name = "AI 引擎"
+
+    def ready(self) -> None:
+        from apps.ai.signals import register_note_signals
+
+        register_note_signals()

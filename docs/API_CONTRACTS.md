@@ -178,9 +178,9 @@
       }
       ```
 
-### 5. AI 引擎（模块 5 · M7 进行中 · M8/M9 规划）
+### 5. AI 引擎（模块 5 · M7 已实现 · M8/M9 规划）
 
-- **AI 状态与索引统计（M7 进行中）**：
+- **AI 状态与索引统计（M7 已实现）**：
   - `GET /api/ai/status/`（JWT）：返回当前 AI 配置状态与当前用户活跃笔记索引统计（未配置 Key 时正常返回 `200`，绝不报错）：
     ```json
     {
@@ -193,7 +193,7 @@
     }
     ```
   - `POST /api/notes/{id}/reindex/`（JWT）：校验笔记归属当前用户且未软删除（否则返回 `404`；非正整数/超 64 位整数 pk 返 `404`）；当 `ai_configured == false` 时返回 `503 Service Unavailable`（`{"detail": "AI 服务未配置，请先配置 LLM_API_KEY", "code": "ai_not_configured"}`）；已配置时触发该笔记分块与 ChromaDB 向量重建（更新 `index_status`），返回 `200`/`202` 及 `{"note_id": 12, "index_status": "pending" | "completed" | "failed", "index_error": ""}`。
-- **混合检索 RAG 流式问答与可观测性（M7 进行中）**：
+- **混合检索 RAG 流式问答与可观测性（M7 已实现）**：
   - `POST /api/ai/ask/`（JWT）：
     - 请求体：
       ```json

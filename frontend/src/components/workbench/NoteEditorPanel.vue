@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import axios from "axios";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   Check,
@@ -17,6 +18,7 @@ import {
   Plus,
   PriceTag,
   Printer,
+  RefreshRight,
   Share,
   Star,
   StarFilled,
@@ -29,6 +31,7 @@ import {
   type ToolbarNames,
   type UploadImgCallBack,
 } from "md-editor-v3";
+import { reindexNote } from "@/api/ai";
 import {
   ALLOWED_IMAGE_ACCEPT,
   buildAttachmentMarkdown,
@@ -39,9 +42,11 @@ import {
 } from "@/api/attachments";
 import {
   extractApiError,
+  fetchNoteDetailApi,
   fetchNoteTitlesApi,
   formatDateTime,
   getIndexStatusMeta,
+  type IndexStatus,
   type NoteDetail,
   type NoteTitleItem,
 } from "@/api/notes";
@@ -615,6 +620,151 @@ const activeIndexMeta = computed(() => {
   return getIndexStatusMeta(status);
 });
 
+const reindexingIds = ref<Set<number>>(new Set());
+const isReindexingActive = computed(() =>
+  notesStore.activeNote ? reindexingIds.value.has(notesStore.activeNote.id) : false,
+);
+let reindexPollTimer: ReturnType<typeof setTimeout> | null = null;
+let reindexPollNoteId: number | null = null;
+let reindexPollToken = 0;
+let isUnmounted = false;
+
+function clearReindexPollTimer() {
+  reindexPollToken += 1;
+  reindexPollNoteId = null;
+  if (reindexPollTimer !== null) {
+    clearTimeout(reindexPollTimer);
+    reindexPollTimer = null;
+  }
+}
+
+function syncNoteIndexState(noteId: number, status: IndexStatus, indexError: string) {
+  // 仅原地同步索引状态与错误信息，绝不触碰 draft 或 updated_at，避免干扰自动保存与乐观锁
+  const listItem = notesStore.notes.find((item) => item.id === noteId);
+  if (listItem) {
+    listItem.index_status = status;
+  }
+  if (notesStore.activeNote && notesStore.activeNote.id === noteId) {
+    notesStore.activeNote.index_status = status;
+    notesStore.activeNote.index_error = indexError;
+  }
+}
+
+function scheduleReindexPoll(noteId: number, attempt = 1) {
+  if (isUnmounted || !props.showAiStatus || notesStore.activeNote?.id !== noteId) {
+    return;
+  }
+  if (attempt > 10) {
+    if (reindexPollNoteId === noteId || reindexPollNoteId === null) {
+      clearReindexPollTimer();
+    }
+    return;
+  }
+
+  clearReindexPollTimer();
+
+  const token = reindexPollToken;
+  reindexPollNoteId = noteId;
+  reindexPollTimer = setTimeout(async () => {
+    reindexPollTimer = null;
+    if (
+      isUnmounted ||
+      token !== reindexPollToken ||
+      !props.showAiStatus ||
+      notesStore.activeNote?.id !== noteId
+    ) {
+      return;
+    }
+    try {
+      const detail = await fetchNoteDetailApi(noteId);
+      if (
+        isUnmounted ||
+        token !== reindexPollToken ||
+        !props.showAiStatus ||
+        notesStore.activeNote?.id !== noteId
+      ) {
+        return;
+      }
+      syncNoteIndexState(noteId, detail.index_status, detail.index_error);
+      if (detail.index_status === "pending" || detail.index_status === "processing") {
+        scheduleReindexPoll(noteId, attempt + 1);
+      } else {
+        reindexPollNoteId = null;
+      }
+    } catch {
+      // 轮询期间静默退出，不弹出额外错误窗打扰编辑
+      if (token === reindexPollToken) {
+        reindexPollNoteId = null;
+      }
+    }
+  }, 1500);
+}
+
+async function handleReindexActiveNote() {
+  const targetNote = notesStore.activeNote;
+  if (!targetNote || !props.showAiStatus || isUnmounted) return;
+  const targetNoteId = targetNote.id;
+  if (reindexingIds.value.has(targetNoteId)) return;
+
+  clearReindexPollTimer();
+  reindexingIds.value = new Set([...reindexingIds.value, targetNoteId]);
+  try {
+    const res = await reindexNote(targetNoteId);
+    syncNoteIndexState(targetNoteId, res.index_status, res.index_error);
+    if (isUnmounted || !props.showAiStatus || notesStore.activeNote?.id !== targetNoteId) {
+      return;
+    }
+
+    if (res.index_status === "completed") {
+      ElMessage.success("索引重建完成");
+    } else if (res.index_status === "failed") {
+      ElMessage.error(res.index_error || "索引处理失败");
+    } else {
+      ElMessage.info("已提交重新索引，后台处理中");
+      scheduleReindexPoll(targetNoteId, 1);
+    }
+  } catch (err: unknown) {
+    if (isUnmounted || notesStore.activeNote?.id !== targetNoteId) {
+      return;
+    }
+    if (axios.isAxiosError(err) && err.response?.status === 404) {
+      ElMessage.warning("该笔记不存在或已被删除");
+      void notesStore.loadNotes();
+    } else {
+      ElMessage.error(extractApiError(err, "重新索引失败"));
+    }
+  } finally {
+    const next = new Set(reindexingIds.value);
+    next.delete(targetNoteId);
+    reindexingIds.value = next;
+  }
+}
+
+watch(
+  [
+    () => props.showAiStatus,
+    () => notesStore.activeNote?.id ?? null,
+    () => notesStore.activeNote?.index_status ?? null,
+    () => notesStore.activeNote?.updated_at ?? null,
+  ],
+  ([showAi, noteId, status, updatedAt], prev) => {
+    if (isUnmounted) return;
+    if (!showAi || noteId === null || (status !== "pending" && status !== "processing")) {
+      clearReindexPollTimer();
+      return;
+    }
+
+    const prevNoteId = prev?.[1] ?? null;
+    const prevUpdatedAt = prev?.[3] ?? null;
+    const noteOrSaveChanged = prevNoteId !== noteId || prevUpdatedAt !== updatedAt;
+
+    if (noteOrSaveChanged || reindexPollNoteId !== noteId) {
+      scheduleReindexPoll(noteId, 1);
+    }
+  },
+  { immediate: true },
+);
+
 const activeNoteTitle = computed(() => {
   if (!notesStore.activeNote) return "";
   return notesStore.draft.title.trim() || "无标题笔记";
@@ -810,9 +960,11 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  isUnmounted = true;
   titleResizeObserver?.disconnect();
   titleResizeObserver = null;
   clearWikiTimers();
+  clearReindexPollTimer();
   closeWikiSuggest();
   window.removeEventListener("keydown", handleKeydown);
 });
@@ -1012,15 +1164,31 @@ async function handleVersionRestored(restored: NoteDetail) {
 
         <!-- 仅在 ai_configured === true 时展示 AI 索引处理状态 -->
         <template v-if="showAiStatus">
-          <el-tooltip
+          <span
             v-if="notesStore.activeNote.index_status === 'failed'"
-            :content="notesStore.activeNote.index_error || '向量索引处理失败'"
-            placement="bottom"
+            class="ai-status-group"
           >
-            <el-tag size="small" effect="light" :type="activeIndexMeta.tagType">
-              {{ activeIndexMeta.label }}
-            </el-tag>
-          </el-tooltip>
+            <el-tooltip
+              :content="notesStore.activeNote.index_error || '向量索引处理失败'"
+              placement="bottom"
+            >
+              <el-tag size="small" effect="light" :type="activeIndexMeta.tagType">
+                {{ activeIndexMeta.label }}
+              </el-tag>
+            </el-tooltip>
+            <el-button
+              size="small"
+              type="danger"
+              plain
+              class="ai-reindex-btn"
+              :icon="RefreshRight"
+              :loading="isReindexingActive"
+              :disabled="isReindexingActive"
+              @click="handleReindexActiveNote"
+            >
+              重试
+            </el-button>
+          </span>
           <el-tag v-else size="small" effect="light" :type="activeIndexMeta.tagType">
             {{ activeIndexMeta.label }}
           </el-tag>
@@ -1561,6 +1729,20 @@ async function handleVersionRestored(restored: NoteDetail) {
   margin-left: 0;
 }
 
+.ai-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ai-reindex-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
 .save-state {
   display: inline-flex;
   align-items: center;
@@ -1995,12 +2177,17 @@ async function handleVersionRestored(restored: NoteDetail) {
 
 @media (max-width: 767px) {
   .doc-topbar {
-    padding: 0 10px;
-    gap: 8px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .topbar-left {
+    gap: 4px;
   }
 
   .topbar-right {
-    gap: 4px;
+    gap: 2px;
+    min-width: 0;
   }
 
   .crumb-scope,
@@ -2012,15 +2199,48 @@ async function handleVersionRestored(restored: NoteDetail) {
     display: none;
   }
 
+  .sidebar-toggle-btn,
+  .topbar-icon-btn,
   .topbar-action-btn {
-    width: 28px;
+    width: 24px;
+    height: 26px;
     padding: 0;
+  }
+
+  .topbar-action-btn {
     border-color: transparent;
     background-color: transparent;
   }
 
   .action-btn-label {
     display: none;
+  }
+
+  .ai-status-group {
+    gap: 3px;
+  }
+
+  .ai-status-group :deep(.el-tag),
+  .topbar-right > :deep(.el-tag) {
+    height: 22px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
+
+  .ai-reindex-btn {
+    height: 22px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  .ai-reindex-btn :deep(.el-icon) {
+    display: none;
+  }
+
+  .doc-save-btn {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 12px;
   }
 
   .doc-canvas-scroll {
