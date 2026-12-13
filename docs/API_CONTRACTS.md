@@ -233,3 +233,25 @@
     - 自动将原图保存为绑定该新建笔记的 `Attachment`（`is_image=True`）并记录 `NoteOCRRecord`，联动 M4 双链与 M7 索引信号，返回 `201 Created`：`{"note": <NoteDetail>, "ocr": {"engine": "rapidocr" | "vision_llm", "confidence": 0.91, "upgraded_to_vision": false, "upgrade_reason": "", "attachment_id": 15, "image_url": "/media/...", "warning": ""}}`。
   - `GET /api/notes/{id}/ocr-info/`（JWT）：校验笔记归属且未软删除（否则 `404`），返回该笔记是否有关联拍照原图及 OCR 信息（无原图时返回 `{"has_source_image": false, "ocr": null}`），供编辑区展示折叠「对照原图」与「AI 高精度重识」入口。
   - `POST /api/notes/{id}/reocr-vision/`（JWT）：校验笔记归属且未软删除（否则 `404`；非法/超 64 位 pk 返 `404`）；无关联原图返 `400`；未配置 AI Key 返 `503`（`code: "ai_not_configured"`）；调用 Vision LLM 重新高精度识别原图，调用 M5 `record_note_version_on_update` 保留原稿版本可回滚并更新正文与 M4 双链，返回 `{"note": <NoteDetail>, "ocr": {...}}`。
+- **用户级 AI 密钥与模型配置（扩展迭代 · 进行中）**：
+  - 配置解析优先级：当前登录用户加密存储的个人 AI 密钥 > 服务端环境变量全局配置（`LLM_API_KEY`） > 无 AI 降级模式；若用户填写了个人 `api_key`，严禁把用户个人密钥发往服务端全局私有 `LLM_BASE_URL`（仅使用用户填写的 `base_url`，为空则走 OpenAI 默认）。
+  - `GET /api/ai/config/`（JWT）：返回当前登录用户个人 AI 配置状态（永不返回明文 API Key）：
+    ```json
+    {
+      "has_user_api_key": true,
+      "api_key_masked": "sk-****1234",
+      "base_url": "https://api.deepseek.com/v1",
+      "llm_model": "deepseek-chat",
+      "embedding_model": "",
+      "vision_model": "",
+      "server_configured": false,
+      "effective_configured": true,
+      "source": "user",
+      "effective_llm_model": "deepseek-chat",
+      "effective_embedding_model": "text-embedding-3-small",
+      "effective_vision_model": "deepseek-chat"
+    }
+    ```
+  - `PUT /api/ai/config/`（JWT）：更新或清空当前用户个人 AI 配置，支持字段 `api_key`、`clear_api_key`、`base_url`、`llm_model`、`embedding_model`、`vision_model`。不传 `api_key` 或传空串保持既有个人密钥不变；传 `clear_api_key=true` 清空个人密钥；非空 `base_url` 仅允许 `http://` 或 `https://`。返回同 `GET /api/ai/config/` 脱敏结构。
+  - `POST /api/ai/config/test/`（JWT）：使用请求传入预览参数或已保存配置测试对话模型连通性（不落库、不在响应与日志中泄露明文 Key），返回 `200 OK`：`{"ok": true, "model": "gpt-4o-mini", "latency_ms": 320, "detail": "连接成功，AI 服务可用"}`。
+  - `GET /api/ai/status/`（JWT）：按 `request.user` 动态解析有效 AI 配置（用户个人配置优先于服务端），返回既有字段并附带 `"source": "user" | "server" | "none"` 与 `"has_user_api_key": bool`。
