@@ -6,10 +6,12 @@ import {
   ChatDotRound,
   Clock,
   Document,
+  Key,
   Plus,
   Promotion,
   Refresh,
   RefreshRight,
+  Setting,
   VideoPause,
   WarningFilled,
 } from "@element-plus/icons-vue";
@@ -24,6 +26,7 @@ import {
   submitAiFeedback,
   type AiChatHistoryMessage,
   type AiCitationItem,
+  type AiConfigResponse,
   type AiFeedbackValue,
   type AiQueryLogItem,
   type AiScope,
@@ -32,6 +35,7 @@ import {
   type AiTraceEvent,
 } from "@/api/ai";
 import { extractApiError, formatDateTime } from "@/api/notes";
+import AiConfigDialog from "@/components/workbench/AiConfigDialog.vue";
 import RagTracePanel from "@/components/workbench/RagTracePanel.vue";
 import WorkbenchPageShell from "@/components/workbench/WorkbenchPageShell.vue";
 import { useAppStore } from "@/stores/app";
@@ -96,6 +100,7 @@ const taxonomyStore = useTaxonomyStore();
 const statusLoading = ref(true);
 const aiStatus = ref<AiStatusResponse | null>(null);
 const statusLoadError = ref<string | null>(null);
+const aiConfigDialogVisible = ref(false);
 
 // 知识范围筛选状态（backend/apps/ai/serializers.py 已确认支持整数分类 ID、"unclassified" 与 null）
 const selectedCategory = ref<AiScopeCategory>(null);
@@ -142,15 +147,35 @@ let renderRafId: number | null = null;
 let lastRenderFlushAt = 0;
 let pendingStreamMsgLocalId: string | null = null;
 let historyFetchSeq = 0;
+let statusRequestSeq = 0;
+let isUnmounted = false;
 
 const isConfigured = computed<boolean | null>(() => {
   if (aiStatus.value !== null) {
     return aiStatus.value.configured;
   }
+  if (appStore.aiStatus !== null) {
+    return appStore.aiStatus.configured;
+  }
   if (appStore.health !== null) {
     return appStore.health.ai_configured;
   }
   return null;
+});
+
+const aiSourceBadge = computed(() => {
+  if (isConfigured.value === null) return null;
+  const source = aiStatus.value?.source ?? appStore.aiStatus?.source;
+  if (source === "user" && isConfigured.value) {
+    return { full: "个人密钥已启用", short: "个人", cls: "is-user" };
+  }
+  if (source === "server" && isConfigured.value) {
+    return { full: "系统配置", short: "系统", cls: "is-server" };
+  }
+  if (isConfigured.value) {
+    return { full: "AI 已启用", short: "已启用", cls: "is-server" };
+  }
+  return { full: "无 AI 降级模式", short: "未配置", cls: "is-degraded" };
 });
 
 const hasScopeFilter = computed(
@@ -512,6 +537,7 @@ function handleJumpToBottom() {
 }
 
 async function loadStatus() {
+  const seq = ++statusRequestSeq;
   statusLoading.value = true;
   statusLoadError.value = null;
   try {
@@ -519,12 +545,44 @@ async function loadStatus() {
       getAiStatus(),
       appStore.loadHealth(),
     ]);
+    if (isUnmounted || seq !== statusRequestSeq) return;
     aiStatus.value = statusRes;
+    appStore.aiStatus = statusRes;
   } catch (err: unknown) {
+    if (isUnmounted || seq !== statusRequestSeq) return;
     statusLoadError.value = extractApiError(err, "获取 AI 服务状态失败，请稍后重试");
   } finally {
-    statusLoading.value = false;
+    if (!isUnmounted && seq === statusRequestSeq) {
+      statusLoading.value = false;
+    }
   }
+}
+
+watch(
+  () => appStore.aiStatus,
+  (next) => {
+    if (next) {
+      aiStatus.value = next;
+      statusLoadError.value = null;
+      statusLoading.value = false;
+      if (!next.configured && isStreaming.value) {
+        abortActiveStream();
+      }
+    } else if (aiStatus.value !== null) {
+      aiStatus.value = null;
+      if (isStreaming.value) {
+        abortActiveStream();
+      }
+    }
+  },
+  { immediate: true },
+);
+
+async function handleAiConfigSaved(updated: AiConfigResponse) {
+  if (!updated.effective_configured && isStreaming.value) {
+    abortActiveStream();
+  }
+  await loadStatus();
 }
 
 function handleResetScope() {
@@ -917,6 +975,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  isUnmounted = true;
+  statusRequestSeq += 1;
   abortActiveStream();
   cancelScheduledRender();
   historyFetchSeq += 1;
@@ -926,30 +986,51 @@ onUnmounted(() => {
 <template>
   <WorkbenchPageShell page-title="AI 问答">
     <template #topbar-actions>
-      <template v-if="isConfigured === true">
+      <div class="topbar-actions-inner">
+        <span
+          v-if="aiSourceBadge"
+          class="ai-status-pill"
+          :class="aiSourceBadge.cls"
+          :title="aiSourceBadge.full"
+        >
+          <span class="pill-text-full">{{ aiSourceBadge.full }}</span>
+          <span class="pill-text-short">{{ aiSourceBadge.short }}</span>
+        </span>
+
         <el-button
           size="small"
           plain
-          :icon="Clock"
-          class="topbar-pill-btn"
-          @click="handleOpenHistoryDrawer"
+          :icon="Setting"
+          class="topbar-pill-btn topbar-settings-btn"
+          @click="aiConfigDialogVisible = true"
         >
-          历史记录
+          AI 设置
         </el-button>
-        <el-button
-          size="small"
-          type="primary"
-          plain
-          :icon="Plus"
-          class="topbar-pill-btn"
-          @click="handleNewConversation"
-        >
-          开启新对话
-        </el-button>
-      </template>
-      <span v-else-if="isConfigured === false" class="ai-status-pill is-degraded">
-        无 AI 降级模式
-      </span>
+
+        <template v-if="isConfigured === true">
+          <el-button
+            size="small"
+            plain
+            :icon="Clock"
+            class="topbar-pill-btn topbar-history-btn"
+            title="历史记录"
+            @click="handleOpenHistoryDrawer"
+          >
+            <span class="topbar-btn-label">历史记录</span>
+          </el-button>
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :icon="Plus"
+            class="topbar-pill-btn topbar-new-btn"
+            @click="handleNewConversation"
+          >
+            <span class="topbar-btn-label-full">开启新对话</span>
+            <span class="topbar-btn-label-short">新对话</span>
+          </el-button>
+        </template>
+      </div>
     </template>
 
     <template #default="{ isMobile }">
@@ -998,15 +1079,23 @@ onUnmounted(() => {
             </div>
 
             <p class="degraded-hint">
-              请在后端环境配置 <code>LLM_API_KEY</code>、<code>LLM_MODEL</code> 与
-              <code>EMBEDDING_MODEL</code> 后点击刷新检测。
+              你可以点击下方「配置 API 密钥」填写个人密钥（加密存储并立即生效），或在后端环境配置全局
+              <code>LLM_API_KEY</code>、<code>LLM_MODEL</code> 与
+              <code>EMBEDDING_MODEL</code> 后刷新检测。
             </p>
 
             <div class="degraded-actions">
-              <el-button plain @click="router.push('/')">返回工作台</el-button>
-              <el-button type="primary" :icon="Refresh" :loading="statusLoading" @click="loadStatus">
+              <el-button
+                type="primary"
+                :icon="Key"
+                @click="aiConfigDialogVisible = true"
+              >
+                配置 API 密钥
+              </el-button>
+              <el-button plain :icon="Refresh" :loading="statusLoading" @click="loadStatus">
                 刷新检测
               </el-button>
+              <el-button plain @click="router.push('/')">返回工作台</el-button>
             </div>
           </div>
         </div>
@@ -1466,13 +1555,36 @@ onUnmounted(() => {
           </div>
         </div>
       </el-drawer>
+
+      <AiConfigDialog
+        v-model:visible="aiConfigDialogVisible"
+        @saved="handleAiConfigSaved"
+      />
     </template>
   </WorkbenchPageShell>
 </template>
 
 <style scoped>
+.topbar-actions-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.topbar-actions-inner :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
 .topbar-pill-btn {
   border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.pill-text-short,
+.topbar-btn-label-short {
+  display: none;
 }
 
 .ai-status-pill {
@@ -1482,6 +1594,18 @@ onUnmounted(() => {
   color: #787774;
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ai-status-pill.is-user {
+  background-color: rgba(16, 185, 129, 0.1);
+  color: #047857;
+}
+
+.ai-status-pill.is-server {
+  background-color: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
 }
 
 .ai-status-pill.is-degraded {
@@ -2216,6 +2340,36 @@ onUnmounted(() => {
 }
 
 @media (max-width: 767px) {
+  .topbar-actions-inner {
+    gap: 4px;
+  }
+
+  .ai-status-pill {
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+
+  .pill-text-full,
+  .topbar-btn-label,
+  .topbar-btn-label-full {
+    display: none;
+  }
+
+  .pill-text-short,
+  .topbar-btn-label-short {
+    display: inline;
+  }
+
+  .topbar-pill-btn {
+    height: 26px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  .topbar-history-btn :deep([class*="el-icon"] + span) {
+    margin-left: 0;
+  }
+
   .ai-page-container {
     padding: 10px 12px 12px;
     gap: 10px;

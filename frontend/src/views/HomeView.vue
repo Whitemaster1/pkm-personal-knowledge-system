@@ -32,7 +32,7 @@ const editingCategory = ref<CategoryTreeNode | null>(null);
 const defaultCategoryParentId = ref<number | null>(null);
 const tagManagerVisible = ref(false);
 
-const showAiStatus = computed(() => appStore.health?.ai_configured === true);
+const showAiStatus = computed(() => appStore.aiConfigured);
 
 const healthStatus = computed<"ok" | "degraded" | "error" | "unknown">(() => {
   if (appStore.healthError) return "error";
@@ -78,6 +78,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
 async function initWorkbench() {
   await Promise.allSettled([
     appStore.loadHealth(),
+    appStore.loadAiStatus(),
     taxonomyStore.loadTaxonomy(),
     notesStore.loadNotes(),
   ]);

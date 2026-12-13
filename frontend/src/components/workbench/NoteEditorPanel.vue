@@ -63,6 +63,7 @@ import {
   type NoteTitleItem,
 } from "@/api/notes";
 import { exportNoteMarkdownApi } from "@/api/exportImport";
+import { useAppStore } from "@/stores/app";
 import { useNotesStore } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 import AttachmentDrawer from "./AttachmentDrawer.vue";
@@ -86,6 +87,7 @@ const emit = defineEmits<{
 }>();
 
 const router = useRouter();
+const appStore = useAppStore();
 const notesStore = useNotesStore();
 const taxonomyStore = useTaxonomyStore();
 const titleRef = ref<HTMLTextAreaElement | null>(null);
@@ -752,6 +754,13 @@ async function handleReindexActiveNote() {
     if (axios.isAxiosError(err) && err.response?.status === 404) {
       ElMessage.warning("该笔记不存在或已被删除");
       void notesStore.loadNotes();
+    } else if (
+      axios.isAxiosError(err) &&
+      err.response?.status === 503 &&
+      (err.response.data as { code?: unknown } | undefined)?.code === "ai_not_configured"
+    ) {
+      void appStore.loadAiStatus();
+      ElMessage.warning("当前未配置 AI 服务，请先在「个人中心」或「AI 问答」配置 API 密钥后重试");
     } else {
       ElMessage.error(extractApiError(err, "重新索引失败"));
     }
@@ -1309,6 +1318,9 @@ async function fetchTagSuggestions() {
     ) {
       return;
     }
+    if (err instanceof AiApiError && err.code === "ai_not_configured") {
+      void appStore.loadAiStatus();
+    }
     tagSuggestError.value =
       err instanceof AiApiError ? err.message : extractApiError(err, "获取 AI 标签建议失败");
   } finally {
@@ -1317,6 +1329,15 @@ async function fetchTagSuggestions() {
     }
   }
 }
+
+watch(
+  () => props.showAiStatus,
+  (ok) => {
+    if (!ok && tagSuggestDialogVisible.value && !tagSuggestApplying.value) {
+      tagSuggestDialogVisible.value = false;
+    }
+  },
+);
 
 function openTagSuggestDialog() {
   if (!notesStore.activeNote || !props.showAiStatus || tagSuggestApplying.value) return;
@@ -1381,6 +1402,9 @@ async function applyTagSuggestions(selectedNames?: string[]) {
     ) {
       return;
     }
+    if (err instanceof AiApiError && err.code === "ai_not_configured") {
+      void appStore.loadAiStatus();
+    }
     tagSuggestError.value =
       err instanceof AiApiError ? err.message : extractApiError(err, "应用 AI 标签建议失败");
   } finally {
@@ -1422,7 +1446,7 @@ watch(
 
 async function handleReocrWithVision() {
   if (!props.showAiStatus) {
-    ElMessage.warning("当前未配置 AI 服务（LLM_API_KEY），无法执行 AI 高精度重识");
+    ElMessage.warning("当前未配置 AI 服务，请先在「个人中心」或「AI 问答」配置 API 密钥后重试");
     return;
   }
   const active = notesStore.activeNote;
@@ -1480,6 +1504,9 @@ async function handleReocrWithVision() {
   } catch (err: unknown) {
     if (isUnmounted || seq !== reocrSeq || notesStore.activeNote?.id !== targetNoteId) {
       return;
+    }
+    if (err instanceof AiApiError && err.code === "ai_not_configured") {
+      void appStore.loadAiStatus();
     }
     ElMessage.error(
       err instanceof AiApiError ? err.message : extractApiError(err, "AI 高精度重识失败"),
@@ -1754,7 +1781,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
           <span>{{ saveStatusText }}</span>
         </span>
 
-        <!-- 仅在 ai_configured === true 时展示 AI 索引处理状态 -->
+        <!-- 仅在当前用户有效 AI 已配置（appStore.aiConfigured === true）时展示 AI 索引处理状态 -->
         <template v-if="showAiStatus">
           <span
             v-if="notesStore.activeNote.index_status === 'failed'"
@@ -2112,7 +2139,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 
               <el-tooltip
                 :disabled="showAiStatus"
-                content="未配置 AI 服务（LLM_API_KEY），请在服务端配置后使用"
+                content="未配置 AI 服务，请在「个人中心」或「AI 问答」配置 API 密钥后使用"
                 placement="top"
               >
                 <el-button

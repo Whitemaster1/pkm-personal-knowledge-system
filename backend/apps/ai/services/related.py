@@ -37,13 +37,14 @@ def _make_related_snippet(text: str, max_chars: int = RELATED_SNIPPET_MAX_CHARS)
 def get_related_notes(
     note: Note,
     *,
-    user,
+    user=None,
     limit: int = DEFAULT_RELATED_LIMIT,
 ) -> dict[str, Any]:
     """返回指定笔记的相关推荐列表，恒返回 200 契约字典（支持自动降级 bm25_fallback）。"""
+    resolved_user = user if user is not None else note.owner
     safe_limit = max(MIN_RELATED_LIMIT, min(MAX_RELATED_LIMIT, int(limit)))
     candidates = list(
-        Note.objects.filter(owner=user, is_deleted=False)
+        Note.objects.filter(owner=resolved_user, is_deleted=False)
         .exclude(pk=note.pk)
         .only("id", "title", "content", "updated_at")
         .order_by("-updated_at", "-id")
@@ -119,20 +120,20 @@ def get_related_notes(
     vec_sim_by_note: dict[int, float] = {}
     best_vec_text: dict[int, str] = {}
 
-    if is_ai_configured() and note.index_status == IndexStatus.COMPLETED:
+    if is_ai_configured(user=resolved_user) and note.index_status == IndexStatus.COMPLETED:
         try:
-            query_vecs = embed_texts([query_text[:4000]])
+            query_vecs = embed_texts([query_text[:4000]], user=resolved_user)
             if query_vecs:
                 query_vec = query_vecs[0]
                 self_hits = query_note_chunks(
-                    owner_id=user.id,
+                    owner_id=resolved_user.id,
                     query_embedding=query_vec,
                     top_k=1,
                     note_ids=[note.id],
                 )
                 if self_hits:
                     cand_hits = query_note_chunks(
-                        owner_id=user.id,
+                        owner_id=resolved_user.id,
                         query_embedding=query_vec,
                         top_k=max(safe_limit * 5, 30),
                         note_ids=[cand.id for cand in candidates],

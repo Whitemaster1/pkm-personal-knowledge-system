@@ -19,6 +19,35 @@ class UserProfile(models.Model):
         "无标签保存时自动补全标签",
         default=False,
     )
+    llm_api_key_encrypted = models.TextField(
+        "个人 AI API 密钥（密文）",
+        blank=True,
+        default="",
+    )
+    llm_base_url = models.CharField(
+        "个人 AI Base URL",
+        max_length=300,
+        blank=True,
+        default="",
+    )
+    llm_model = models.CharField(
+        "个人对话模型",
+        max_length=128,
+        blank=True,
+        default="",
+    )
+    embedding_model = models.CharField(
+        "个人向量模型",
+        max_length=128,
+        blank=True,
+        default="",
+    )
+    vision_model = models.CharField(
+        "个人视觉模型",
+        max_length=128,
+        blank=True,
+        default="",
+    )
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
     updated_at = models.DateTimeField("更新时间", auto_now=True)
 

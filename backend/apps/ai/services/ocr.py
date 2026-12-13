@@ -340,7 +340,7 @@ def evaluate_upgrade_reason(raw_text: str, confidence: float) -> str:
     return ""
 
 
-def _run_vision_ocr(image_bytes: bytes, mime_type: str) -> str:
+def _run_vision_ocr(image_bytes: bytes, mime_type: str, *, user=None) -> str:
     """调用多模态 Vision LLM 并严格拦截空白返回。"""
     raw_text, _model_name = create_vision_completion(
         system_prompt=_VISION_OCR_SYSTEM_PROMPT,
@@ -348,6 +348,7 @@ def _run_vision_ocr(image_bytes: bytes, mime_type: str) -> str:
         image_bytes=image_bytes,
         mime_type=mime_type,
         temperature=0.1,
+        user=user,
     )
     cleaned = (raw_text or "").strip()
     if not cleaned:
@@ -360,13 +361,14 @@ def _perform_hybrid_ocr(
     mime_type: str,
     *,
     prefer_vision: bool,
+    user=None,
 ) -> dict[str, Any]:
     """执行混合拍照识图路由矩阵：prefer_vision / RapidOCR 优先与无 Key 优雅降级。"""
-    configured = is_ai_configured()
+    configured = is_ai_configured(user=user)
 
     if prefer_vision:
         if configured:
-            vision_text = _run_vision_ocr(image_bytes, mime_type)
+            vision_text = _run_vision_ocr(image_bytes, mime_type, user=user)
             return {
                 "engine": OCREngine.VISION_LLM,
                 "confidence": 1.0,
@@ -396,7 +398,7 @@ def _perform_hybrid_ocr(
         rapid_text, rapid_conf = run_local_rapidocr(image_bytes)
     except RapidOCRUnavailableError as exc:
         if configured:
-            vision_text = _run_vision_ocr(image_bytes, mime_type)
+            vision_text = _run_vision_ocr(image_bytes, mime_type, user=user)
             return {
                 "engine": OCREngine.VISION_LLM,
                 "confidence": 1.0,
@@ -423,7 +425,7 @@ def _perform_hybrid_ocr(
         }
 
     if configured:
-        vision_text = _run_vision_ocr(image_bytes, mime_type)
+        vision_text = _run_vision_ocr(image_bytes, mime_type, user=user)
         return {
             "engine": OCREngine.VISION_LLM,
             "confidence": rapid_conf,
@@ -489,6 +491,7 @@ def create_note_from_image(
         validated_image.image_bytes,
         validated_image.mime_type,
         prefer_vision=prefer_vision,
+        user=user,
     )
     resolved_title = _resolve_note_title(title, ocr_res["content"])
 
@@ -609,11 +612,11 @@ def reocr_note_with_vision(note: Note, *, user) -> tuple[Note, dict[str, Any]]:
     if not image_bytes:
         raise SourceImageMissingError("原图文件内容为空，无法重识")
 
-    if not is_ai_configured():
+    if not is_ai_configured(user=user):
         raise AIConfigurationError("AI 服务未配置，请先配置 LLM_API_KEY")
 
     mime_type = attachment.mime_type or "image/png"
-    new_content = _run_vision_ocr(image_bytes, mime_type)
+    new_content = _run_vision_ocr(image_bytes, mime_type, user=user)
 
     with transaction.atomic():
         locked_note = Note.objects.select_for_update().get(

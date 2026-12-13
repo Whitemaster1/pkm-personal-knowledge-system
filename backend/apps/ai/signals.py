@@ -7,7 +7,7 @@ import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 
 from django.conf import settings
-from django.db import close_old_connections, transaction
+from django.db import close_old_connections, connections, transaction
 from django.db.models.signals import post_delete, post_save
 
 from apps.accounts.models import UserProfile
@@ -19,7 +19,7 @@ from apps.notes.models import Note
 logger = logging.getLogger(__name__)
 
 _INDEX_EXECUTOR = ThreadPoolExecutor(
-    max_workers=2,
+    max_workers=1,
     thread_name_prefix="pkm-ai-index",
 )
 _FUTURES_LOCK = threading.Lock()
@@ -38,6 +38,7 @@ def _run_with_db_cleanup(fn, *args):
         return None
     finally:
         close_old_connections()
+        connections.close_all()
 
 
 def _track_future(future: Future) -> None:
@@ -87,8 +88,13 @@ def wait_for_index_tasks(timeout: float | None = 10.0) -> None:
 
 
 def _on_commit_index_active_note(note_id: int) -> None:
-    """事务提交后若未配置 Key 则静默跳过，绝不标记为 failed。"""
-    if not is_ai_configured():
+    """事务提交后按笔记作者解析是否已配置 AI Key，未配置时静默跳过，绝不标记为 failed。"""
+    note = (
+        Note.objects.select_related("owner")
+        .filter(pk=note_id, is_deleted=False)
+        .first()
+    )
+    if note is None or not is_ai_configured(user=note.owner):
         return
     dispatch_note_index(note_id)
 
@@ -96,14 +102,14 @@ def _on_commit_index_active_note(note_id: int) -> None:
 def _on_commit_auto_tag_note(note_id: int) -> None:
     """事务提交后复核自动打标资格，避免新建带标签笔记在保存事务中的时序竞态。"""
     try:
-        if not is_ai_configured():
-            return
         note = (
             Note.objects.select_related("owner")
             .filter(pk=note_id, is_deleted=False)
             .first()
         )
         if note is None:
+            return
+        if not is_ai_configured(user=note.owner):
             return
         if not has_substantial_content(note.content):
             return
@@ -117,6 +123,34 @@ def _on_commit_auto_tag_note(note_id: int) -> None:
         dispatch_note_auto_tag(note_id)
     except Exception:
         logger.exception("检查笔记 %s 自动打标前置条件失败", note_id)
+
+
+def _on_commit_process_active_note(note_id: int) -> None:
+    """事务提交后在主线程一次性完成只读资格判定，再依次入队后台串行执行器。"""
+    try:
+        note = (
+            Note.objects.select_related("owner")
+            .filter(pk=note_id, is_deleted=False)
+            .first()
+        )
+        if note is None or not is_ai_configured(user=note.owner):
+            return
+
+        should_auto_tag = (
+            has_substantial_content(note.content)
+            and not note.tags.exists()
+            and UserProfile.objects.filter(
+                user_id=note.owner_id,
+                auto_tag_on_save=True,
+            ).exists()
+        )
+    except Exception:
+        logger.exception("检查笔记 %s 提交后 AI 任务前置条件失败", note_id)
+        return
+
+    dispatch_note_index(note_id)
+    if should_auto_tag:
+        dispatch_note_auto_tag(note_id)
 
 
 def _handle_note_post_save(
@@ -144,8 +178,7 @@ def _handle_note_post_save(
         )
         return
 
-    transaction.on_commit(lambda nid=note_id: _on_commit_index_active_note(nid))
-    transaction.on_commit(lambda nid=note_id: _on_commit_auto_tag_note(nid))
+    transaction.on_commit(lambda nid=note_id: _on_commit_process_active_note(nid))
 
 
 def _handle_note_post_delete(sender, instance: Note, **kwargs) -> None:

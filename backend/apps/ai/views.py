@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Count
@@ -15,10 +17,16 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
+from apps.accounts.crypto import decrypt_secret, encrypt_secret, mask_secret
+from apps.accounts.models import get_or_create_profile
 from apps.ai.models import AIQueryLog
 from apps.ai.serializers import (
     AIAskRequestSerializer,
     AIAskResponseSerializer,
+    AIConfigResponseSerializer,
+    AIConfigTestRequestSerializer,
+    AIConfigTestResponseSerializer,
+    AIConfigUpdateSerializer,
     AIErrorSerializer,
     AILogFeedbackRequestSerializer,
     AILogFeedbackResponseSerializer,
@@ -39,6 +47,7 @@ from apps.ai.services.client import (
     AIUpstreamError,
     get_ai_settings,
     is_ai_configured,
+    test_ai_connection,
 )
 from apps.ai.services.indexer import index_note
 from apps.ai.services.ocr import (
@@ -92,6 +101,121 @@ def _not_configured_response() -> Response:
     )
 
 
+def _build_ai_config_payload(user) -> dict[str, Any]:
+    """构建当前登录用户的个人 AI 配置脱敏快照与有效配置（永不返回明文或密文密钥）。"""
+    profile = get_or_create_profile(user)
+    encrypted = str(profile.llm_api_key_encrypted or "").strip()
+    raw_user_key = ""
+    if encrypted:
+        try:
+            raw_user_key = decrypt_secret(encrypted).strip()
+        except ValueError:
+            raw_user_key = ""
+
+    has_user_api_key = bool(raw_user_key)
+    api_key_masked = mask_secret(raw_user_key) if has_user_api_key else ""
+    cfg = get_ai_settings(user=user)
+    server_configured = is_ai_configured(user=None)
+
+    return {
+        "has_user_api_key": has_user_api_key,
+        "api_key_masked": api_key_masked,
+        "base_url": str(profile.llm_base_url or "").strip(),
+        "llm_model": str(profile.llm_model or "").strip(),
+        "embedding_model": str(profile.embedding_model or "").strip(),
+        "vision_model": str(profile.vision_model or "").strip(),
+        "server_configured": server_configured,
+        "effective_configured": bool(cfg.api_key),
+        "source": cfg.source,
+        "effective_llm_model": cfg.effective_llm_model,
+        "effective_embedding_model": cfg.effective_embedding_model,
+        "effective_vision_model": cfg.effective_vision_model,
+    }
+
+
+class AIConfigView(APIView):
+    """读取与更新当前登录用户的个人 AI 密钥（加密存储）与模型偏好。"""
+
+    serializer_class = AIConfigResponseSerializer
+
+    @extend_schema(
+        summary="获取当前用户 AI 配置",
+        responses={200: AIConfigResponseSerializer},
+        tags=["AI 引擎"],
+    )
+    def get(self, request):
+        out = AIConfigResponseSerializer(_build_ai_config_payload(request.user))
+        return Response(out.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="更新当前用户 AI 配置",
+        request=AIConfigUpdateSerializer,
+        responses={200: AIConfigResponseSerializer},
+        tags=["AI 引擎"],
+    )
+    def put(self, request):
+        req_serializer = AIConfigUpdateSerializer(data=request.data)
+        req_serializer.is_valid(raise_exception=True)
+        data = req_serializer.validated_data
+
+        profile = get_or_create_profile(request.user)
+        update_fields: list[str] = []
+
+        if data.get("clear_api_key"):
+            if profile.llm_api_key_encrypted != "":
+                profile.llm_api_key_encrypted = ""
+                update_fields.append("llm_api_key_encrypted")
+        elif data.get("api_key"):
+            profile.llm_api_key_encrypted = encrypt_secret(data["api_key"])
+            update_fields.append("llm_api_key_encrypted")
+
+        for req_key, model_field in (
+            ("base_url", "llm_base_url"),
+            ("llm_model", "llm_model"),
+            ("embedding_model", "embedding_model"),
+            ("vision_model", "vision_model"),
+        ):
+            if req_key in data:
+                new_val = data[req_key]
+                if getattr(profile, model_field) != new_val:
+                    setattr(profile, model_field, new_val)
+                    update_fields.append(model_field)
+
+        if update_fields:
+            update_fields.append("updated_at")
+            profile.save(update_fields=update_fields)
+
+        out = AIConfigResponseSerializer(_build_ai_config_payload(request.user))
+        return Response(out.data, status=status.HTTP_200_OK)
+
+
+class AIConfigTestView(APIView):
+    """不落库探测临时或已存 AI 对话模型连通性。"""
+
+    serializer_class = AIConfigTestRequestSerializer
+
+    @extend_schema(
+        summary="测试 AI 对话模型连通性",
+        request=AIConfigTestRequestSerializer,
+        responses={200: AIConfigTestResponseSerializer},
+        tags=["AI 引擎"],
+    )
+    def post(self, request):
+        req_serializer = AIConfigTestRequestSerializer(data=request.data)
+        req_serializer.is_valid(raise_exception=True)
+        data = req_serializer.validated_data
+
+        result = test_ai_connection(
+            user=request.user,
+            api_key=data.get("api_key"),
+            base_url=data.get("base_url"),
+            llm_model=data.get("llm_model"),
+            clear_api_key=bool(data.get("clear_api_key", False)),
+        )
+        out = AIConfigTestResponseSerializer(result)
+        return Response(out.data, status=status.HTTP_200_OK)
+
+
 class AIStatusView(APIView):
     """获取当前用户 AI 配置可用性与活跃笔记向量索引统计（无 Key 永返 200）。"""
 
@@ -103,8 +227,8 @@ class AIStatusView(APIView):
         tags=["AI 引擎"],
     )
     def get(self, request):
-        cfg = get_ai_settings()
-        configured = is_ai_configured()
+        cfg = get_ai_settings(user=request.user)
+        configured = is_ai_configured(user=request.user)
 
         rows = (
             Note.objects.filter(owner=request.user, is_deleted=False)
@@ -137,6 +261,8 @@ class AIStatusView(APIView):
                 if configured
                 else "未配置 LLM_API_KEY，当前处于无 AI 降级模式"
             ),
+            "source": cfg.source,
+            "has_user_api_key": cfg.has_user_api_key,
             "index_stats": {
                 "total": total,
                 "completed": counts[IndexStatus.COMPLETED],
@@ -173,7 +299,7 @@ class AINoteReindexView(APIView):
             is_deleted=False,
         )
 
-        if not is_ai_configured():
+        if not is_ai_configured(user=request.user):
             return _not_configured_response()
 
         if getattr(settings, "AI_INDEX_SYNC", False):
@@ -226,7 +352,7 @@ class AIAskView(APIView):
         tags=["AI 引擎"],
     )
     def post(self, request):
-        if not is_ai_configured():
+        if not is_ai_configured(user=request.user):
             return _not_configured_response()
 
         req_serializer = AIAskRequestSerializer(data=request.data)
@@ -363,7 +489,7 @@ class AINoteSuggestTagsView(APIView):
             is_deleted=False,
         )
 
-        if not is_ai_configured():
+        if not is_ai_configured(user=request.user):
             return _not_configured_response()
 
         req_serializer = NoteSuggestTagsRequestSerializer(data=request.data)

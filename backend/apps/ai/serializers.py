@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
+import re
+import unicodedata
 from typing import ClassVar
+from urllib.parse import urlparse
 
+import httpx
+import idna
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -84,7 +90,276 @@ class AIStatusResponseSerializer(serializers.Serializer):
     embedding_model = serializers.CharField(allow_blank=True)
     base_url_configured = serializers.BooleanField()
     message = serializers.CharField()
+    source = serializers.ChoiceField(choices=("user", "server", "none"))
+    has_user_api_key = serializers.BooleanField()
     index_stats = AIStatusIndexStatsSerializer()
+
+
+def _contains_forbidden_control_or_format_char(text: str) -> bool:
+    """检测 ASCII 控制字符及 Unicode Cc/Cf/Zl/Zp 格式与分隔控制字符。"""
+    return any(
+        ord(ch) < 0x20
+        or ord(ch) == 0x7F
+        or unicodedata.category(ch) in {"Cc", "Cf", "Zl", "Zp"}
+        for ch in text
+    )
+
+
+_IPV6_ZONE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def validate_ai_base_url(value: str | None) -> str:
+    """校验个人 AI Base URL：留空允许，非空时严格对齐 httpx.URL、idna 与 authority 规范。"""
+    if value is None:
+        return ""
+    raw = str(value)
+    if _contains_forbidden_control_or_format_char(raw):
+        raise serializers.ValidationError("Base URL 不能包含空白、控制字符或不可见格式字符")
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    if any(ch.isspace() for ch in cleaned):
+        raise serializers.ValidationError("Base URL 不能包含空白、控制字符或不可见格式字符")
+
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError as exc:
+        raise serializers.ValidationError(
+            "Base URL 格式或端口不合法，请输入有效的 http:// 或 https:// 地址"
+        ) from exc
+
+    scheme = parsed.scheme.lower()
+    netloc = parsed.netloc
+    if scheme not in {"http", "https"} or not netloc:
+        raise serializers.ValidationError("Base URL 必须是合法的 http:// 或 https:// 地址")
+
+    if parsed.username is not None or parsed.password is not None or "@" in netloc:
+        raise serializers.ValidationError("Base URL 不能包含用户名或密码凭证")
+    if "\\" in netloc:
+        raise serializers.ValidationError("Base URL 主机名包含非法字符")
+
+    is_ipv6_literal = False
+    if netloc.startswith("["):
+        close_idx = netloc.find("]")
+        if close_idx <= 1:
+            raise serializers.ValidationError("Base URL IPv6 主机名格式不合法")
+        host_token = netloc[1:close_idx]
+        rest = netloc[close_idx + 1 :]
+        if rest:
+            if not rest.startswith(":"):
+                raise serializers.ValidationError("Base URL 主机名格式不合法")
+            port_str = rest[1:]
+            if not (port_str.isascii() and port_str.isdigit()) or not (
+                1 <= int(port_str) <= 65535
+            ):
+                raise serializers.ValidationError(
+                    "Base URL 格式或端口不合法，请输入有效的 http:// 或 https:// 地址"
+                )
+        if "%" in host_token:
+            _, _, zone = host_token.partition("%")
+            if not zone or not _IPV6_ZONE_RE.fullmatch(zone):
+                raise serializers.ValidationError("Base URL IPv6 区域标识不合法")
+        try:
+            ipaddress.IPv6Address(host_token)
+        except ipaddress.AddressValueError as exc:
+            raise serializers.ValidationError("Base URL IPv6 主机名不合法") from exc
+        is_ipv6_literal = True
+    else:
+        if "[" in netloc or "]" in netloc or "%" in netloc:
+            raise serializers.ValidationError("Base URL 主机名包含非法字符")
+        if ":" in netloc:
+            host_token, _, port_str = netloc.partition(":")
+            if (
+                ":" in port_str
+                or not (port_str.isascii() and port_str.isdigit())
+                or not (1 <= int(port_str) <= 65535)
+            ):
+                raise serializers.ValidationError(
+                    "Base URL 格式或端口不合法，请输入有效的 http:// 或 https:// 地址"
+                )
+        else:
+            host_token = netloc
+
+    if not host_token:
+        raise serializers.ValidationError("Base URL 必须是合法的 http:// 或 https:// 地址")
+
+    if not is_ipv6_literal:
+        is_ipv4 = False
+        try:
+            ipaddress.IPv4Address(host_token)
+            is_ipv4 = True
+        except ipaddress.AddressValueError:
+            pass
+
+        if not is_ipv4:
+            labels = host_token.split(".")
+            if any(
+                not label or label.startswith("-") or label.endswith("-") for label in labels
+            ):
+                raise serializers.ValidationError("Base URL 主机名格式不合法")
+            try:
+                idna.encode(host_token.lower(), uts46=False)
+            except (idna.IDNAError, UnicodeError) as exc:
+                raise serializers.ValidationError("Base URL 主机名不符合域名或 IDNA 规范") from exc
+
+    try:
+        hx_url = httpx.URL(cleaned)
+        hx_scheme = hx_url.scheme.lower()
+        hx_host = hx_url.host
+        hx_userinfo = hx_url.userinfo
+        hx_port = hx_url.port
+    except (httpx.InvalidURL, idna.IDNAError, ValueError) as exc:
+        raise serializers.ValidationError(
+            "Base URL 格式或端口不合法，请输入有效的 http:// 或 https:// 地址"
+        ) from exc
+
+    if hx_scheme not in {"http", "https"} or hx_scheme != scheme or not hx_host or hx_userinfo:
+        raise serializers.ValidationError("Base URL 必须是合法且无凭证的 http:// 或 https:// 地址")
+    if hx_port is not None and not (1 <= hx_port <= 65535):
+        raise serializers.ValidationError(
+            "Base URL 格式或端口不合法，请输入有效的 http:// 或 https:// 地址"
+        )
+    return cleaned
+
+
+def validate_ai_api_key(value: str | None) -> str:
+    """校验 API Key：仅去除首尾空白（纯空白保留原密钥），非空时禁止换行与控制/不可见格式字符。"""
+    cleaned = "" if value is None else str(value).strip()
+    if not cleaned:
+        return ""
+    if _contains_forbidden_control_or_format_char(cleaned):
+        raise serializers.ValidationError("API Key 不能包含换行、控制字符或不可见格式字符")
+    return cleaned
+
+
+def validate_ai_model_name(value: str | None) -> str:
+    """校验模型名称：禁止控制字符与不可见格式字符，兼容空串/None 与前后普通空格。"""
+    if value is None:
+        return ""
+    raw = str(value)
+    if _contains_forbidden_control_or_format_char(raw):
+        raise serializers.ValidationError("模型名称不能包含控制字符或不可见格式字符")
+    return raw.strip()
+
+
+class AIConfigResponseSerializer(serializers.Serializer):
+    """GET / PUT /api/ai/config/ 脱敏响应结构（永不返回明文或密文 API Key）。"""
+
+    has_user_api_key = serializers.BooleanField()
+    api_key_masked = serializers.CharField(allow_blank=True)
+    base_url = serializers.CharField(allow_blank=True)
+    llm_model = serializers.CharField(allow_blank=True)
+    embedding_model = serializers.CharField(allow_blank=True)
+    vision_model = serializers.CharField(allow_blank=True)
+    server_configured = serializers.BooleanField()
+    effective_configured = serializers.BooleanField()
+    source = serializers.ChoiceField(choices=("user", "server", "none"))
+    effective_llm_model = serializers.CharField(allow_blank=True)
+    effective_embedding_model = serializers.CharField(allow_blank=True)
+    effective_vision_model = serializers.CharField(allow_blank=True)
+
+
+class AIConfigUpdateSerializer(serializers.Serializer):
+    """PUT /api/ai/config/ 请求体校验。"""
+
+    api_key = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=500,
+        trim_whitespace=False,
+        write_only=True,
+    )
+    clear_api_key = serializers.BooleanField(required=False, default=False)
+    base_url = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=300,
+        trim_whitespace=False,
+    )
+    llm_model = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=128,
+        trim_whitespace=False,
+    )
+    embedding_model = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=128,
+        trim_whitespace=False,
+    )
+    vision_model = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=128,
+        trim_whitespace=False,
+    )
+
+    def validate_api_key(self, value: str | None) -> str:
+        return validate_ai_api_key(value)
+
+    def validate_base_url(self, value: str | None) -> str:
+        return validate_ai_base_url(value)
+
+    def validate_llm_model(self, value: str | None) -> str:
+        return validate_ai_model_name(value)
+
+    def validate_embedding_model(self, value: str | None) -> str:
+        return validate_ai_model_name(value)
+
+    def validate_vision_model(self, value: str | None) -> str:
+        return validate_ai_model_name(value)
+
+
+class AIConfigTestRequestSerializer(serializers.Serializer):
+    """POST /api/ai/config/test/ 请求体校验（不设 default 以便区分未传与显式空串）。"""
+
+    api_key = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=500,
+        trim_whitespace=False,
+        write_only=True,
+    )
+    clear_api_key = serializers.BooleanField(required=False, default=False)
+    base_url = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=300,
+        trim_whitespace=False,
+    )
+    llm_model = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=128,
+        trim_whitespace=False,
+    )
+
+    def validate_api_key(self, value: str | None) -> str:
+        return validate_ai_api_key(value)
+
+    def validate_base_url(self, value: str | None) -> str:
+        return validate_ai_base_url(value)
+
+    def validate_llm_model(self, value: str | None) -> str:
+        return validate_ai_model_name(value)
+
+
+class AIConfigTestResponseSerializer(serializers.Serializer):
+    """POST /api/ai/config/test/ 响应结构。"""
+
+    ok = serializers.BooleanField()
+    model = serializers.CharField(allow_blank=True)
+    latency_ms = serializers.IntegerField()
+    detail = serializers.CharField()
 
 
 class NoteReindexResponseSerializer(serializers.Serializer):

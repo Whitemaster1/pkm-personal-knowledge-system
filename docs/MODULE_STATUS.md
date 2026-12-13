@@ -16,7 +16,7 @@
 | **M7** | AI 底座与混合检索 RAG | 已完成 | OpenAI 兼容+无 Key 降级、Markdown 结构分块、ChromaDB 按 owner_id 隔离、BM25+RRF 混合检索 SSE 流式问答与检索过程面板（81 项 pytest、前端构建与双端 E2E 全过） |
 | **M8** | 自动打标签、语义推荐与混合拍照识图 | 已完成 | 已有标签优先自动打标签、语义关联推荐联动双链、RapidOCR + 公式升级 Vision LLM 混合拍照识图与对照原图/重识（94 项 pytest、前端构建与双端 E2E 全过） |
 | **M9** | RAG 离线评测、Admin 美化与 Docker 多环境 | 已完成 | `eval_rag.py` 离线/在线对比评测、SimpleUI 中文深度美化、Lite/Prod/Linux Docker 多环境编排与毕设工程参考文档（107 项 pytest、前端构建、`/admin/` 浏览器实测与 Compose 静态校验全过） |
-| **扩展-AI配置** | 用户级 API 密钥与模型可视化配置 | 进行中 | 前端 AI 问答页与个人中心可视化填写/清空/测试 OpenAI 兼容 API Key、加密存储、多用户隔离与实时生效（工单已派发 `docs/tasks/M10_user_ai_config.md`） |
+| **扩展-AI配置** | 用户级 API 密钥与模型可视化配置 | 已完成 | 前端 AI 问答页与个人中心可视化填写/清空/测试 OpenAI 兼容 API Key、加密存储、多用户隔离与实时生效（127 项 pytest、前端构建与双端 E2E 全过） |
 
 ## 二、模块员工状态
 

@@ -4,6 +4,8 @@ from django.urls import path
 
 from apps.ai.views import (
     AIAskView,
+    AIConfigTestView,
+    AIConfigView,
     AILogFeedbackView,
     AILogListView,
     AINoteReindexView,
@@ -17,6 +19,8 @@ from apps.ai.views import (
 
 urlpatterns = [
     path("ai/status/", AIStatusView.as_view(), name="ai-status"),
+    path("ai/config/", AIConfigView.as_view(), name="ai-config"),
+    path("ai/config/test/", AIConfigTestView.as_view(), name="ai-config-test"),
     path("ai/ask/", AIAskView.as_view(), name="ai-ask"),
     path("ai/logs/", AILogListView.as_view(), name="ai-log-list"),
     path(

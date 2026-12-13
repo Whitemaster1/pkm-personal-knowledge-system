@@ -12,6 +12,7 @@ import {
   type UpdateProfilePayload,
   type UserProfile,
 } from "@/api/auth";
+import { useAppStore } from "./app";
 
 export const useAuthStore = defineStore("auth", () => {
   const accessToken = ref<string>(localStorage.getItem(ACCESS_TOKEN_KEY) ?? "");
@@ -34,18 +35,21 @@ export const useAuthStore = defineStore("auth", () => {
   async function login(payload: LoginPayload) {
     const res = await loginApi(payload);
     setSession(res.access, res.refresh, res.user);
+    void useAppStore().loadAiStatus();
     return res.user;
   }
 
   async function register(payload: RegisterPayload) {
     const res = await registerApi(payload);
     setSession(res.access, res.refresh, res.user);
+    void useAppStore().loadAiStatus();
     return res.user;
   }
 
   async function fetchMe() {
     if (!accessToken.value) return null;
     user.value = await fetchMeApi();
+    void useAppStore().loadAiStatus();
     return user.value;
   }
 
@@ -61,6 +65,7 @@ export const useAuthStore = defineStore("auth", () => {
     localStorage.removeItem(ACCESS_TOKEN_KEY);
     localStorage.removeItem(REFRESH_TOKEN_KEY);
     clearAllNoteDrafts();
+    useAppStore().resetAiStatus();
   }
 
   return {

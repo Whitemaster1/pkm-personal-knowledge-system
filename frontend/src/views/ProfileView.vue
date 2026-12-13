@@ -1,13 +1,36 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, type FormInstance, type FormRules } from "element-plus";
-import { ArrowLeft, SwitchButton } from "@element-plus/icons-vue";
+import { ArrowLeft, Key, Refresh, SwitchButton } from "@element-plus/icons-vue";
+import { getAiConfig, parseAxiosAiError, type AiConfigResponse } from "@/api/ai";
 import { changePasswordApi } from "@/api/auth";
+import AiConfigDialog from "@/components/workbench/AiConfigDialog.vue";
 import { useAuthStore } from "@/stores/auth";
 
 const router = useRouter();
 const authStore = useAuthStore();
+
+const aiConfig = ref<AiConfigResponse | null>(null);
+const aiConfigLoading = ref(false);
+const aiConfigError = ref<string | null>(null);
+const aiConfigDialogVisible = ref(false);
+let aiConfigSeq = 0;
+let isUnmounted = false;
+
+const aiStatusTagMeta = computed(() => {
+  const cfg = aiConfig.value;
+  if (!cfg) {
+    return { label: "检测中", type: "info" as const };
+  }
+  if (cfg.source === "user") {
+    return { label: "个人密钥已启用", type: "success" as const };
+  }
+  if (cfg.source === "server") {
+    return { label: "使用系统全局", type: "info" as const };
+  }
+  return { label: "未配置", type: "warning" as const };
+});
 
 const profileSaving = ref(false);
 const profileForm = reactive({
@@ -56,12 +79,41 @@ function syncFromStore() {
   profileForm.auto_tag_on_save = authStore.user.auto_tag_on_save;
 }
 
+async function loadAiConfig() {
+  const seq = ++aiConfigSeq;
+  aiConfigLoading.value = true;
+  aiConfigError.value = null;
+  try {
+    const res = await getAiConfig();
+    if (isUnmounted || seq !== aiConfigSeq) return;
+    aiConfig.value = res;
+  } catch (err: unknown) {
+    if (isUnmounted || seq !== aiConfigSeq) return;
+    aiConfigError.value = parseAxiosAiError(err, "加载 AI 配置失败").message;
+  } finally {
+    if (!isUnmounted && seq === aiConfigSeq) {
+      aiConfigLoading.value = false;
+    }
+  }
+}
+
 onMounted(async () => {
+  void loadAiConfig();
   if (!authStore.user) {
     await authStore.fetchMe();
   }
   syncFromStore();
 });
+
+onUnmounted(() => {
+  isUnmounted = true;
+  aiConfigSeq += 1;
+});
+
+function handleAiConfigSaved(updated: AiConfigResponse) {
+  aiConfig.value = updated;
+  aiConfigError.value = null;
+}
 
 async function handleSaveProfile() {
   profileSaving.value = true;
@@ -102,6 +154,7 @@ async function handleChangePassword() {
 }
 
 async function handleLogout() {
+  aiConfig.value = null;
   authStore.logout();
   await router.push("/login");
 }
@@ -150,7 +203,7 @@ async function handleLogout() {
           <el-form-item label="自动打标签偏好">
             <div class="switch-row">
               <el-switch v-model="profileForm.auto_tag_on_save" />
-              <span class="switch-desc">无标签笔记保存时自动推荐并补全标签（M8 接入 AI 后生效）</span>
+              <span class="switch-desc">无标签笔记保存时自动推荐并补全标签（配置个人或全局 AI 密钥后生效）</span>
             </div>
           </el-form-item>
 
@@ -189,7 +242,102 @@ async function handleLogout() {
           </el-button>
         </el-form>
       </el-card>
+
+      <el-card shadow="never" class="ai-config-card">
+        <template #header>
+          <div class="ai-card-header">
+            <div class="ai-card-title-group">
+              <strong>AI 模型与 API 密钥</strong>
+              <el-tag
+                size="small"
+                effect="light"
+                :type="aiStatusTagMeta.type"
+              >
+                {{ aiStatusTagMeta.label }}
+              </el-tag>
+            </div>
+            <el-button
+              type="primary"
+              plain
+              size="small"
+              :icon="Key"
+              @click="aiConfigDialogVisible = true"
+            >
+              配置 / 修改密钥
+            </el-button>
+          </div>
+        </template>
+
+        <div v-if="aiConfigLoading && !aiConfig" class="ai-config-skeleton">
+          <el-skeleton :rows="3" animated />
+        </div>
+
+        <div v-else-if="aiConfigError && !aiConfig" class="ai-config-error-box">
+          <el-alert type="warning" :title="aiConfigError" :closable="false" show-icon />
+          <el-button size="small" plain :icon="Refresh" @click="loadAiConfig">
+            重新加载
+          </el-button>
+        </div>
+
+        <div v-else-if="aiConfig" class="ai-meta-grid">
+          <div class="ai-meta-item">
+            <span class="ai-meta-label">个人密钥状态</span>
+            <div class="ai-meta-value">
+              <code v-if="aiConfig.has_user_api_key" class="masked-key-badge">
+                {{ aiConfig.api_key_masked }}
+              </code>
+              <span v-else-if="aiConfig.server_configured" class="ai-meta-muted">
+                未设置个人密钥（正使用服务端全局配置）
+              </span>
+              <span v-else class="ai-meta-muted">
+                未配置（当前处于无 AI 降级模式）
+              </span>
+            </div>
+          </div>
+
+          <div class="ai-meta-item">
+            <span class="ai-meta-label">自定义 Base URL</span>
+            <div class="ai-meta-value">
+              <span v-if="aiConfig.base_url" class="ai-meta-url">{{ aiConfig.base_url }}</span>
+              <span v-else class="ai-meta-muted">默认（未覆盖）</span>
+            </div>
+          </div>
+
+          <div class="ai-meta-item">
+            <span class="ai-meta-label">生效对话模型</span>
+            <div class="ai-meta-value">
+              <span v-if="aiConfig.effective_llm_model">{{ aiConfig.effective_llm_model }}</span>
+              <span v-else class="ai-meta-muted">未指定</span>
+            </div>
+          </div>
+
+          <div class="ai-meta-item">
+            <span class="ai-meta-label">生效向量模型</span>
+            <div class="ai-meta-value">
+              <span v-if="aiConfig.effective_embedding_model">
+                {{ aiConfig.effective_embedding_model }}
+              </span>
+              <span v-else class="ai-meta-muted">未指定</span>
+            </div>
+          </div>
+
+          <div class="ai-meta-item">
+            <span class="ai-meta-label">生效视觉模型</span>
+            <div class="ai-meta-value">
+              <span v-if="aiConfig.effective_vision_model">
+                {{ aiConfig.effective_vision_model }}
+              </span>
+              <span v-else class="ai-meta-muted">复用对话模型</span>
+            </div>
+          </div>
+        </div>
+      </el-card>
     </div>
+
+    <AiConfigDialog
+      v-model:visible="aiConfigDialogVisible"
+      @saved="handleAiConfigSaved"
+    />
   </div>
 </template>
 
@@ -219,8 +367,86 @@ async function handleLogout() {
 
 .profile-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 16px;
+}
+
+.ai-config-card {
+  grid-column: 1 / -1;
+}
+
+.ai-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ai-card-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-config-skeleton {
+  padding: 4px 0;
+}
+
+.ai-config-error-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ai-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 12px;
+}
+
+.ai-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: #fafaf9;
+  border: 1px solid rgba(55, 53, 47, 0.08);
+  min-width: 0;
+}
+
+.ai-meta-label {
+  font-size: 12px;
+  color: #787774;
+}
+
+.ai-meta-value {
+  font-size: 13px;
+  font-weight: 500;
+  color: #37352f;
+  word-break: break-word;
+}
+
+.ai-meta-muted {
+  color: #8f8e88;
+  font-weight: 400;
+}
+
+.ai-meta-url {
+  word-break: break-all;
+}
+
+.masked-key-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background-color: rgba(16, 185, 129, 0.1);
+  color: #047857;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
 }
 
 .switch-row {
@@ -233,5 +459,21 @@ async function handleLogout() {
   font-size: 0.85rem;
   color: #6b7280;
   line-height: 1.4;
+}
+
+@media (max-width: 640px) {
+  .profile-shell {
+    padding: 14px 12px 28px;
+  }
+
+  .profile-header {
+    padding: 10px 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .profile-header h2 {
+    font-size: 1rem;
+  }
 }
 </style>

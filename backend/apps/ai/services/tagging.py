@@ -6,10 +6,11 @@ import contextlib
 import logging
 import re
 import threading
+import time
 from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 
 from apps.accounts.models import get_or_create_profile
 from apps.ai.services.client import (
@@ -37,6 +38,21 @@ NEW_TAG_PALETTE = (
     "#EC4899",
     "#06B6D4",
 )
+
+_SQLITE_LOCK_MAX_RETRIES = 5
+_SQLITE_LOCK_BASE_DELAY_SECONDS = 0.02
+
+
+def _run_with_sqlite_lock_retry(fn):
+    """遇到 SQLite 瞬时锁表（database table is locked）时执行极短指数退避重试。"""
+    for attempt in range(_SQLITE_LOCK_MAX_RETRIES + 1):
+        try:
+            return fn()
+        except OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt >= _SQLITE_LOCK_MAX_RETRIES:
+                raise
+            time.sleep(_SQLITE_LOCK_BASE_DELAY_SECONDS * (2**attempt))
+    return None  # pragma: no cover
 
 _MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -246,14 +262,21 @@ def _get_or_create_tag_safe(user, *, name: str, color: str) -> Tag:
 def suggest_tags_for_note(
     note: Note,
     *,
-    user,
+    user=None,
     apply: bool = False,
     selected_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """为指定笔记生成（并可选应用）已有标签优先的标签建议。"""
-    existing_tags = list(Tag.objects.filter(owner=user).order_by("name", "id"))
+    resolved_user = user if user is not None else note.owner
+    existing_tags = _run_with_sqlite_lock_retry(
+        lambda: list(Tag.objects.filter(owner=resolved_user).order_by("name", "id"))
+    )
     messages = _build_tag_prompt_messages(note, existing_tags)
-    raw_content, _model_name = create_chat_completion(messages, temperature=0.2)
+    raw_content, _model_name = create_chat_completion(
+        messages,
+        temperature=0.2,
+        user=resolved_user,
+    )
     suggestions = _parse_and_normalize_suggestions(raw_content, existing_tags)
 
     if not apply:
@@ -271,24 +294,34 @@ def suggest_tags_for_note(
             if str(item).strip()
         }
 
-    resolved_tags: list[Tag] = []
-    with transaction.atomic():
-        for item in suggestions:
-            item_key = item["name"].strip().casefold()
-            if selected_keys is not None and item_key not in selected_keys:
-                continue
-            tag = _get_or_create_tag_safe(
-                user,
-                name=item["name"],
-                color=item["color"],
-            )
-            item["tag_id"] = tag.id
-            item["name"] = tag.name
-            item["color"] = _normalize_tag_color(tag.color)
-            resolved_tags.append(tag)
+    for attempt in range(_SQLITE_LOCK_MAX_RETRIES + 1):
+        resolved_tags: list[Tag] = []
+        pending_updates: list[tuple[dict[str, Any], Tag]] = []
+        try:
+            with transaction.atomic():
+                for item in suggestions:
+                    item_key = item["name"].strip().casefold()
+                    if selected_keys is not None and item_key not in selected_keys:
+                        continue
+                    tag = _get_or_create_tag_safe(
+                        resolved_user,
+                        name=item["name"],
+                        color=item["color"],
+                    )
+                    pending_updates.append((item, tag))
+                    resolved_tags.append(tag)
 
-        if resolved_tags:
-            note.tags.add(*resolved_tags)
+                if resolved_tags:
+                    note.tags.add(*resolved_tags)
+            for item, tag in pending_updates:
+                item["tag_id"] = tag.id
+                item["name"] = tag.name
+                item["color"] = _normalize_tag_color(tag.color)
+            break
+        except OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt >= _SQLITE_LOCK_MAX_RETRIES:
+                raise
+            time.sleep(_SQLITE_LOCK_BASE_DELAY_SECONDS * (2**attempt))
 
     return {
         "note_id": note.id,
@@ -300,25 +333,27 @@ def suggest_tags_for_note(
 def auto_tag_note_if_eligible(note_id: int) -> bool:
     """后台/提交后自动打标入口：二次复核全部条件，异常仅记录日志绝不抛出。"""
     try:
-        if not is_ai_configured():
-            return False
+        def _load_eligible_note() -> Note | None:
+            candidate = (
+                Note.objects.select_related("owner")
+                .filter(pk=note_id, is_deleted=False)
+                .first()
+            )
+            if candidate is None:
+                return None
+            if not is_ai_configured(user=candidate.owner):
+                return None
+            profile = get_or_create_profile(candidate.owner)
+            if not profile.auto_tag_on_save:
+                return None
+            if candidate.tags.exists():
+                return None
+            if not has_substantial_content(candidate.content):
+                return None
+            return candidate
 
-        note = (
-            Note.objects.select_related("owner")
-            .filter(pk=note_id, is_deleted=False)
-            .first()
-        )
+        note = _run_with_sqlite_lock_retry(_load_eligible_note)
         if note is None:
-            return False
-
-        profile = get_or_create_profile(note.owner)
-        if not profile.auto_tag_on_save:
-            return False
-
-        if note.tags.exists():
-            return False
-
-        if not has_substantial_content(note.content):
             return False
 
         result = suggest_tags_for_note(note, user=note.owner, apply=True)

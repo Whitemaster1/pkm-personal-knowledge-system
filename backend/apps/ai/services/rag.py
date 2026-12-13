@@ -204,7 +204,7 @@ def retrieve_hybrid_chunks(
 
     # 2. ChromaDB 向量语义检索（强制 owner_id 隔离）
     try:
-        query_vecs = embed_texts([question])
+        query_vecs = embed_texts([question], user=user)
     except AIConfigurationError as exc:
         raise AIUpstreamError(str(exc)) from exc
 
@@ -368,7 +368,7 @@ def stream_rag_answer(
         )
 
         messages = build_rag_messages(question, chunks, history)
-        model_name, delta_iter = stream_chat_completion(messages)
+        model_name, delta_iter = stream_chat_completion(messages, user=user)
 
         answer_parts: list[str] = []
         for delta_text in delta_iter:
@@ -442,7 +442,7 @@ def run_rag_answer(
 
     messages = build_rag_messages(question, chunks, history)
     try:
-        answer, model_name = create_chat_completion(messages)
+        answer, model_name = create_chat_completion(messages, user=user)
     except AIConfigurationError as exc:
         raise AIUpstreamError(str(exc)) from exc
 

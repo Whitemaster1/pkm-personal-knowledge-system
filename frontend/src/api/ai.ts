@@ -13,13 +13,55 @@ export interface AiIndexStats {
   failed: number;
 }
 
+export type AiConfigSource = "user" | "server" | "none";
+
 export interface AiStatusResponse {
   configured: boolean;
   llm_model: string;
   embedding_model: string;
   base_url_configured: boolean;
   message: string;
+  source?: AiConfigSource;
+  has_user_api_key?: boolean;
   index_stats: AiIndexStats;
+}
+
+export interface AiConfigResponse {
+  has_user_api_key: boolean;
+  api_key_masked: string;
+  base_url: string;
+  llm_model: string;
+  embedding_model: string;
+  vision_model: string;
+  server_configured: boolean;
+  effective_configured: boolean;
+  source: AiConfigSource;
+  effective_llm_model: string;
+  effective_embedding_model: string;
+  effective_vision_model: string;
+}
+
+export interface AiConfigUpdatePayload {
+  api_key?: string;
+  clear_api_key?: boolean;
+  base_url?: string;
+  llm_model?: string;
+  embedding_model?: string;
+  vision_model?: string;
+}
+
+export interface AiConfigTestPayload {
+  api_key?: string;
+  base_url?: string;
+  llm_model?: string;
+  clear_api_key?: boolean;
+}
+
+export interface AiConfigTestResponse {
+  ok: boolean;
+  model: string;
+  latency_ms: number;
+  detail: string;
 }
 
 export interface ReindexNoteResponse {
@@ -419,12 +461,58 @@ function dispatchSseEvent(
   }
 }
 
+const AI_CONFIG_TEST_TIMEOUT_MS = 30000;
+
 /**
  * 获取当前 AI 服务配置状态与用户活跃笔记索引统计（登录用户始终返回 200）。
  */
 export async function getAiStatus(): Promise<AiStatusResponse> {
   const { data } = await http.get<AiStatusResponse>("/ai/status/");
   return data;
+}
+
+/**
+ * 获取当前登录用户的个人 AI 配置脱敏快照与有效配置摘要。
+ */
+export async function getAiConfig(): Promise<AiConfigResponse> {
+  try {
+    const { data } = await http.get<AiConfigResponse>("/ai/config/");
+    return data;
+  } catch (err: unknown) {
+    throw parseAxiosAiError(err, "获取 AI 配置失败");
+  }
+}
+
+/**
+ * 更新或清空当前登录用户的个人 AI 密钥与模型配置。
+ */
+export async function updateAiConfig(
+  payload: AiConfigUpdatePayload,
+): Promise<AiConfigResponse> {
+  try {
+    const { data } = await http.put<AiConfigResponse>("/ai/config/", payload);
+    return data;
+  } catch (err: unknown) {
+    throw parseAxiosAiError(err, "保存 AI 配置失败");
+  }
+}
+
+/**
+ * 测试当前或临时 AI 配置的对话模型连通性（不落库）。
+ */
+export async function testAiConfig(
+  payload: AiConfigTestPayload = {},
+): Promise<AiConfigTestResponse> {
+  try {
+    const { data } = await http.post<AiConfigTestResponse>(
+      "/ai/config/test/",
+      payload,
+      { timeout: AI_CONFIG_TEST_TIMEOUT_MS },
+    );
+    return data;
+  } catch (err: unknown) {
+    throw parseAxiosAiError(err, "测试 AI 连接失败");
+  }
 }
 
 /**
