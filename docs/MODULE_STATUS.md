@@ -15,7 +15,7 @@
 | **M6** | 公开分享、导出与批量导入 | 已完成 | 过期/密码/XSS 清洗分享、MD/ZIP 导出、打印样式转 PDF、`.md/.zip/.pdf` 批量导入（62 项 pytest、前端构建与双端 E2E 全过） |
 | **M7** | AI 底座与混合检索 RAG | 已完成 | OpenAI 兼容+无 Key 降级、Markdown 结构分块、ChromaDB 按 owner_id 隔离、BM25+RRF 混合检索 SSE 流式问答与检索过程面板（81 项 pytest、前端构建与双端 E2E 全过） |
 | **M8** | 自动打标签、语义推荐与混合拍照识图 | 已完成 | 已有标签优先自动打标签、语义关联推荐联动双链、RapidOCR + 公式升级 Vision LLM 混合拍照识图与对照原图/重识（94 项 pytest、前端构建与双端 E2E 全过） |
-| **M9** | RAG 离线评测、Admin 美化与 Docker 多环境 | 待开始 | `eval_rag.py`、SimpleUI、Lite/Prod/Linux 测试环境与论文文档 |
+| **M9** | RAG 离线评测、Admin 美化与 Docker 多环境 | 进行中 | `eval_rag.py` 离线评测、SimpleUI 中文深度美化、Lite/Prod/Linux Docker 多环境部署与毕设参考文档（工单已派发模块 5 & 模块 6） |
 
 ## 二、模块员工状态
 
@@ -25,5 +25,5 @@
 | 模块 2 | `[模块2] 笔记核心与双端编辑器` | v3 (M5 已完成) | 已交付 M2/M3/M5（编辑器与附件、收藏同步、回收站与 `purge_trash`、版本历史 Diff/回滚，50 项全量测试与双端 E2E 通过） |
 | 模块 3 | `[模块3] 搜索与知识图谱` | v1 (M4 已完成) | 已交付全文搜索、双链解析/联想、反向链接与 ECharts 知识图谱（39 项全量测试与浏览器 E2E 全过） |
 | 模块 4 | `[模块4] 分享、导出与批量导入` | v1 (M6 已完成) | 已交付公开分享、MD/ZIP 导出、打印 PDF 与批量导入（62 项全量测试与双端 E2E 全过） |
-| 模块 5 | `[模块5] AI 引擎（RAG / 自动标签 / 混合 OCR）` | v2 (M8 已完成) | 已交付 M7 RAG 底座与 M8 自动标签/语义推荐/混合 OCR（94 项全量测试与双端 E2E 通过）；M9 待补齐离线评测脚本 `eval_rag.py` |
-| 模块 6 | `[模块6] 后台管理与 Docker 多环境部署` | v0 (骨架) | M0 健康检查 + M9 容器化 |
+| 模块 5 | `[模块5] AI 引擎（RAG / 自动标签 / 混合 OCR）` | v2 (M8 已完成) | 已交付 M7 RAG 底座与 M8 自动标签/语义推荐/混合 OCR（94 项全量测试与双端 E2E 通过）；已派发 `docs/tasks/M9_module5_6_eval_admin_deploy.md`（子项 A 离线评测） |
+| 模块 6 | `[模块6] 后台管理与 Docker 多环境部署` | v1 (M9 进行中) | 已派发 `docs/tasks/M9_module5_6_eval_admin_deploy.md`（SimpleUI、Docker Lite/Prod/Test 与文档） |
