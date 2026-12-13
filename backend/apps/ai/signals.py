@@ -10,8 +10,10 @@ from django.conf import settings
 from django.db import close_old_connections, transaction
 from django.db.models.signals import post_delete, post_save
 
+from apps.accounts.models import UserProfile
 from apps.ai.services.client import is_ai_configured
 from apps.ai.services.indexer import index_note, remove_note_vectors
+from apps.ai.services.tagging import auto_tag_note_if_eligible, has_substantial_content
 from apps.notes.models import Note
 
 logger = logging.getLogger(__name__)
@@ -68,6 +70,11 @@ def dispatch_note_vector_cleanup(owner_id: int, note_id: int) -> None:
     _dispatch_task(remove_note_vectors, int(owner_id), int(note_id))
 
 
+def dispatch_note_auto_tag(note_id: int) -> None:
+    """调度单篇笔记自动打标任务（遵循 AI_INDEX_SYNC 配置）。"""
+    _dispatch_task(auto_tag_note_if_eligible, int(note_id))
+
+
 def wait_for_index_tasks(timeout: float | None = 10.0) -> None:
     """等待当前在途后台索引任务完成（供测试与优雅停机使用）。"""
     while True:
@@ -84,6 +91,32 @@ def _on_commit_index_active_note(note_id: int) -> None:
     if not is_ai_configured():
         return
     dispatch_note_index(note_id)
+
+
+def _on_commit_auto_tag_note(note_id: int) -> None:
+    """事务提交后复核自动打标资格，避免新建带标签笔记在保存事务中的时序竞态。"""
+    try:
+        if not is_ai_configured():
+            return
+        note = (
+            Note.objects.select_related("owner")
+            .filter(pk=note_id, is_deleted=False)
+            .first()
+        )
+        if note is None:
+            return
+        if not has_substantial_content(note.content):
+            return
+        if note.tags.exists():
+            return
+        if not UserProfile.objects.filter(
+            user_id=note.owner_id,
+            auto_tag_on_save=True,
+        ).exists():
+            return
+        dispatch_note_auto_tag(note_id)
+    except Exception:
+        logger.exception("检查笔记 %s 自动打标前置条件失败", note_id)
 
 
 def _handle_note_post_save(
@@ -112,6 +145,7 @@ def _handle_note_post_save(
         return
 
     transaction.on_commit(lambda nid=note_id: _on_commit_index_active_note(nid))
+    transaction.on_commit(lambda nid=note_id: _on_commit_auto_tag_note(nid))
 
 
 def _handle_note_post_delete(sender, instance: Note, **kwargs) -> None:

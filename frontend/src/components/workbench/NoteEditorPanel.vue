@@ -4,6 +4,8 @@ import { useRouter } from "vue-router";
 import axios from "axios";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
+  ArrowDown,
+  ArrowRight,
   Check,
   Clock,
   Delete,
@@ -12,6 +14,7 @@ import {
   Fold,
   Folder,
   Loading,
+  MagicStick,
   MoreFilled,
   Paperclip,
   Picture,
@@ -31,7 +34,16 @@ import {
   type ToolbarNames,
   type UploadImgCallBack,
 } from "md-editor-v3";
-import { reindexNote } from "@/api/ai";
+import {
+  AiApiError,
+  getNoteOcrInfo,
+  reindexNote,
+  reocrNoteWithVision,
+  suggestNoteTags,
+  type NoteOcrInfoResponse,
+  type RelatedNoteItem,
+  type TagSuggestionItem,
+} from "@/api/ai";
 import {
   ALLOWED_IMAGE_ACCEPT,
   buildAttachmentMarkdown,
@@ -55,6 +67,7 @@ import { useNotesStore } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 import AttachmentDrawer from "./AttachmentDrawer.vue";
 import BacklinksPanel from "./BacklinksPanel.vue";
+import RelatedNotesPanel from "./RelatedNotesPanel.vue";
 import ShareNoteDialog from "./ShareNoteDialog.vue";
 import VersionHistoryDrawer from "./VersionHistoryDrawer.vue";
 import WikiLinkSuggestPopover from "./WikiLinkSuggestPopover.vue";
@@ -596,6 +609,15 @@ watch(
     closeWikiSuggest();
     versionDrawerVisible.value = false;
     shareDialogVisible.value = false;
+    tagSuggestDialogVisible.value = false;
+    tagSuggestSeq += 1;
+    tagSuggestLoading.value = false;
+    tagSuggestApplying.value = false;
+    tagSuggestError.value = "";
+    tagSuggestions.value = [];
+    selectedTagNames.value = [];
+    reocrSeq += 1;
+    reocrLoading.value = false;
   },
 );
 
@@ -1116,8 +1138,578 @@ async function handleVersionRestored(restored: NoteDetail) {
   closeWikiSuggest();
   await notesStore.applyRestoredVersion(restored);
   backlinksRefreshKey.value += 1;
+  relatedRefreshKey.value += 1;
   await nextTick();
   adjustTitleHeight();
+}
+
+// ==================== M8：AI 建议标签 / 对照原图 / 高精度重识 / 关联推荐 ====================
+const OCR_UPGRADE_REASON_LABELS: Record<string, string> = {
+  manual_reocr: "已完成 AI 高精度重识",
+  prefer_vision: "创建时指定优先高精度识图",
+  manual_prefer_vision: "创建时指定优先高精度识图",
+  low_confidence: "原识别置信度较低，已自动升级 Vision LLM",
+  short_text: "原识别有效文本较少，已自动升级 Vision LLM",
+  formula_detected: "检测到公式或复杂排版特征，已自动升级 Vision LLM",
+  formula_or_handwriting: "检测到公式或手写特征，已自动升级 Vision LLM",
+  rapidocr_unavailable: "本地 RapidOCR 不可用，已自动使用 Vision LLM",
+};
+
+const tagSuggestDialogVisible = ref(false);
+const tagSuggestLoading = ref(false);
+const tagSuggestApplying = ref(false);
+const tagSuggestError = ref("");
+const tagSuggestions = ref<TagSuggestionItem[]>([]);
+const selectedTagNames = ref<string[]>([]);
+let tagSuggestSeq = 0;
+
+const ocrInfo = ref<NoteOcrInfoResponse | null>(null);
+const ocrCardCollapsed = ref(true);
+const reocrLoading = ref(false);
+const relatedRefreshKey = ref(0);
+let ocrInfoSeq = 0;
+let reocrSeq = 0;
+
+const isAllTagsSelected = computed(
+  () =>
+    tagSuggestions.value.length > 0 &&
+    selectedTagNames.value.length === tagSuggestions.value.length,
+);
+
+const isTagIndeterminate = computed(
+  () =>
+    selectedTagNames.value.length > 0 &&
+    selectedTagNames.value.length < tagSuggestions.value.length,
+);
+
+function toggleSelectAllTags(checked: boolean | string | number) {
+  if (checked) {
+    selectedTagNames.value = tagSuggestions.value.map((item) => item.name);
+  } else {
+    selectedTagNames.value = [];
+  }
+}
+
+function isSuggestionAlreadyBound(item: TagSuggestionItem): boolean {
+  return item.tag_id !== null && notesStore.draft.tags.includes(item.tag_id);
+}
+
+function waitForOngoingSave(
+  targetNoteId: number,
+  seq: number,
+  timeoutMs = 3000,
+): Promise<boolean> {
+  if (!notesStore.saving) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let stopWatch: (() => void) | null = null;
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      stopWatch?.();
+      stopWatch = null;
+      resolve(ok);
+    };
+
+    timer = setTimeout(() => {
+      finish(!notesStore.saving);
+    }, timeoutMs);
+
+    stopWatch = watch(
+      [() => notesStore.saving, () => notesStore.activeNote?.id],
+      ([saving, activeId]) => {
+        if (isUnmounted || seq !== tagSuggestSeq || activeId !== targetNoteId) {
+          finish(false);
+          return;
+        }
+        if (!saving) {
+          finish(true);
+        }
+      },
+      { immediate: true },
+    );
+  });
+}
+
+async function fetchTagSuggestions() {
+  const active = notesStore.activeNote;
+  if (!active || !props.showAiStatus) return;
+  const targetNoteId = active.id;
+  const seq = ++tagSuggestSeq;
+
+  tagSuggestLoading.value = true;
+  tagSuggestError.value = "";
+  tagSuggestions.value = [];
+  selectedTagNames.value = [];
+
+  try {
+    if (notesStore.conflictDialogVisible) {
+      tagSuggestError.value = "当前笔记存在版本冲突，请先处理冲突后再获取标签建议";
+      return;
+    }
+
+    if (notesStore.saving) {
+      const saveFinished = await waitForOngoingSave(targetNoteId, seq);
+      if (
+        isUnmounted ||
+        seq !== tagSuggestSeq ||
+        notesStore.activeNote?.id !== targetNoteId
+      ) {
+        return;
+      }
+      if (!saveFinished || notesStore.saving) {
+        tagSuggestError.value =
+          "当前笔记尚有未同步改动或正在保存，请先保存成功后再获取标签建议";
+        return;
+      }
+      if (notesStore.conflictDialogVisible) {
+        tagSuggestError.value = "当前笔记存在版本冲突，请先处理冲突后再获取标签建议";
+        return;
+      }
+    }
+
+    if (notesStore.isDirty) {
+      const saved = await notesStore.saveActiveNote(undefined, { silent: true });
+      if (
+        isUnmounted ||
+        seq !== tagSuggestSeq ||
+        notesStore.activeNote?.id !== targetNoteId
+      ) {
+        return;
+      }
+      if (!saved || notesStore.isDirty || notesStore.conflictDialogVisible) {
+        tagSuggestError.value =
+          "当前笔记尚有未同步改动或正在保存，请先保存成功后再获取标签建议";
+        return;
+      }
+    }
+
+    const res = await suggestNoteTags(targetNoteId, { apply: false });
+    if (
+      isUnmounted ||
+      seq !== tagSuggestSeq ||
+      notesStore.activeNote?.id !== targetNoteId
+    ) {
+      return;
+    }
+
+    tagSuggestions.value = res.suggestions;
+    selectedTagNames.value = res.suggestions.map((item) => item.name);
+  } catch (err: unknown) {
+    if (
+      isUnmounted ||
+      seq !== tagSuggestSeq ||
+      notesStore.activeNote?.id !== targetNoteId
+    ) {
+      return;
+    }
+    tagSuggestError.value =
+      err instanceof AiApiError ? err.message : extractApiError(err, "获取 AI 标签建议失败");
+  } finally {
+    if (seq === tagSuggestSeq) {
+      tagSuggestLoading.value = false;
+    }
+  }
+}
+
+function openTagSuggestDialog() {
+  if (!notesStore.activeNote || !props.showAiStatus || tagSuggestApplying.value) return;
+  tagSuggestDialogVisible.value = true;
+  void fetchTagSuggestions();
+}
+
+async function applyTagSuggestions(selectedNames?: string[]) {
+  const active = notesStore.activeNote;
+  if (!active || tagSuggestLoading.value || tagSuggestApplying.value) return;
+  if (selectedNames && selectedNames.length === 0) return;
+
+  const targetNoteId = active.id;
+  const seq = ++tagSuggestSeq;
+  tagSuggestApplying.value = true;
+  tagSuggestError.value = "";
+
+  try {
+    await suggestNoteTags(
+      targetNoteId,
+      selectedNames ? { apply: true, selected_names: selectedNames } : { apply: true },
+    );
+
+    const [, latestDetail] = await Promise.all([
+      taxonomyStore.loadTaxonomy(),
+      fetchNoteDetailApi(targetNoteId),
+    ]);
+
+    if (
+      isUnmounted ||
+      seq !== tagSuggestSeq ||
+      notesStore.activeNote?.id !== targetNoteId
+    ) {
+      return;
+    }
+
+    const prevServerTagSet = new Set(notesStore.activeNote.tags);
+    const addedTagIds = latestDetail.tags.filter((id) => !prevServerTagSet.has(id));
+    const mergedDraftTags = new Set(notesStore.draft.tags);
+    for (const tid of addedTagIds) {
+      mergedDraftTags.add(tid);
+    }
+
+    // 在同一同步周期合并更新 activeNote 与 draft.tags，绝不覆写未保存正文或标题
+    notesStore.activeNote.tags = [...latestDetail.tags];
+    notesStore.activeNote.tags_detail = [...latestDetail.tags_detail];
+    notesStore.draft.tags = [...mergedDraftTags];
+
+    const listItem = notesStore.notes.find((item) => item.id === targetNoteId);
+    if (listItem) {
+      listItem.tags = [...latestDetail.tags];
+      listItem.tags_detail = [...latestDetail.tags_detail];
+    }
+
+    tagSuggestDialogVisible.value = false;
+    ElMessage.success("已应用 AI 推荐标签");
+  } catch (err: unknown) {
+    if (
+      isUnmounted ||
+      seq !== tagSuggestSeq ||
+      notesStore.activeNote?.id !== targetNoteId
+    ) {
+      return;
+    }
+    tagSuggestError.value =
+      err instanceof AiApiError ? err.message : extractApiError(err, "应用 AI 标签建议失败");
+  } finally {
+    if (seq === tagSuggestSeq) {
+      tagSuggestApplying.value = false;
+    }
+  }
+}
+
+function getOcrReasonLabel(reason?: string): string {
+  const key = reason?.trim() ?? "";
+  if (!key) return "";
+  return OCR_UPGRADE_REASON_LABELS[key] ?? key;
+}
+
+watch(
+  () => notesStore.activeNote?.id ?? null,
+  async (noteId) => {
+    const seq = ++ocrInfoSeq;
+    ocrInfo.value = null;
+    ocrCardCollapsed.value = true;
+
+    if (!noteId) return;
+    try {
+      const res = await getNoteOcrInfo(noteId);
+      if (isUnmounted || seq !== ocrInfoSeq || notesStore.activeNote?.id !== noteId) {
+        return;
+      }
+      ocrInfo.value = res;
+    } catch {
+      if (isUnmounted || seq !== ocrInfoSeq || notesStore.activeNote?.id !== noteId) {
+        return;
+      }
+      ocrInfo.value = null;
+    }
+  },
+  { immediate: true },
+);
+
+async function handleReocrWithVision() {
+  if (!props.showAiStatus) {
+    ElMessage.warning("当前未配置 AI 服务（LLM_API_KEY），无法执行 AI 高精度重识");
+    return;
+  }
+  const active = notesStore.activeNote;
+  if (!active || reocrLoading.value || notesStore.saving) return;
+
+  const targetNoteId = active.id;
+  const confirmSeq = reocrSeq;
+  const confirmDesc = notesStore.isDirty
+    ? "将使用 Vision LLM 重新识别原图并更新当前正文。当前有未保存修改将被重识结果替换，系统会自动留存重识前的服务端版本快照，是否继续？"
+    : "将使用 Vision LLM 重新识别原图并更新笔记正文，系统会自动将当前版本保存为历史快照，是否继续？";
+
+  try {
+    await ElMessageBox.confirm(confirmDesc, "AI 高精度重识原图", {
+      type: "info",
+      confirmButtonText: "开始重识",
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+
+  if (
+    isUnmounted ||
+    confirmSeq !== reocrSeq ||
+    notesStore.activeNote?.id !== targetNoteId ||
+    reocrLoading.value ||
+    notesStore.saving
+  ) {
+    return;
+  }
+
+  const seq = ++reocrSeq;
+  reocrLoading.value = true;
+  try {
+    const res = await reocrNoteWithVision(targetNoteId);
+    if (isUnmounted || seq !== reocrSeq || notesStore.activeNote?.id !== targetNoteId) {
+      if (!isUnmounted && notesStore.activeNote?.id !== targetNoteId) {
+        void notesStore.loadNotes();
+      }
+      return;
+    }
+
+    await notesStore.applyRestoredVersion(res.note);
+    if (isUnmounted || seq !== reocrSeq || notesStore.activeNote?.id !== targetNoteId) {
+      return;
+    }
+
+    ocrInfoSeq += 1;
+    ocrInfo.value = { has_source_image: true, ocr: res.ocr };
+    backlinksRefreshKey.value += 1;
+    relatedRefreshKey.value += 1;
+    await nextTick();
+    adjustTitleHeight();
+    ElMessage.success("AI 高精度重识完成，原稿已自动存为历史版本");
+  } catch (err: unknown) {
+    if (isUnmounted || seq !== reocrSeq || notesStore.activeNote?.id !== targetNoteId) {
+      return;
+    }
+    ElMessage.error(
+      err instanceof AiApiError ? err.message : extractApiError(err, "AI 高精度重识失败"),
+    );
+  } finally {
+    if (!isUnmounted && seq === reocrSeq && notesStore.activeNote?.id === targetNoteId) {
+      reocrLoading.value = false;
+    }
+  }
+}
+
+function stripFencedCodeBlocks(text: string): string {
+  const lines = text.split("\n");
+  const result: string[] = [];
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    if (!inFence) {
+      const match = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
+      if (match) {
+        const seq = match[1];
+        const info = match[2];
+        if (!(seq[0] === "`" && info.includes("`"))) {
+          inFence = true;
+          fenceChar = seq[0];
+          fenceLen = seq.length;
+          result.push(" ".repeat(line.length));
+          continue;
+        }
+      }
+      result.push(line);
+    } else {
+      const trimmed = line.replace(/^[ \t]+|[ \t]+$/g, "");
+      if (
+        trimmed.length >= fenceLen &&
+        trimmed.split("").every((ch) => ch === fenceChar)
+      ) {
+        inFence = false;
+      }
+      result.push(" ".repeat(line.length));
+    }
+  }
+  return result.join("\n");
+}
+
+function stripInlineCodeSpans(text: string): string {
+  const chunks = text.split(/(\n[ \t]*\n)/);
+  const output: string[] = [];
+
+  for (let idx = 0; idx < chunks.length; idx += 1) {
+    const chunk = chunks[idx];
+    if (idx % 2 === 1) {
+      output.push(chunk);
+      continue;
+    }
+
+    const n = chunk.length;
+    let i = 0;
+    let buf = "";
+
+    while (i < n) {
+      const ch = chunk[i];
+      if (ch === "\\" && i + 1 < n) {
+        const nxt = chunk[i + 1];
+        if (nxt === "\\" || nxt === "`") {
+          buf += "  ";
+          i += 2;
+          continue;
+        }
+        if (nxt === "[") {
+          buf += "\n\n";
+          i += 2;
+          continue;
+        }
+      }
+
+      if (ch === "`") {
+        let tickLen = 1;
+        while (i + tickLen < n && chunk[i + tickLen] === "`") {
+          tickLen += 1;
+        }
+
+        let j = i + tickLen;
+        let closeEnd = -1;
+        while (j < n) {
+          if (chunk[j] === "`") {
+            let runLen = 1;
+            while (j + runLen < n && chunk[j + runLen] === "`") {
+              runLen += 1;
+            }
+            if (runLen === tickLen) {
+              closeEnd = j + runLen;
+              break;
+            }
+            j += runLen;
+          } else {
+            j += 1;
+          }
+        }
+
+        if (closeEnd !== -1) {
+          buf += "\n".repeat(closeEnd - i);
+          i = closeEnd;
+        } else {
+          buf += chunk.slice(i, i + tickLen);
+          i += tickLen;
+        }
+        continue;
+      }
+
+      buf += ch;
+      i += 1;
+    }
+
+    output.push(buf);
+  }
+
+  return output.join("");
+}
+
+function hasWikiLinkInText(content: string, rawTitle: string): boolean {
+  const target = rawTitle.trim().toLowerCase();
+  if (!target || !content) return false;
+  const normalized = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const masked = stripInlineCodeSpans(stripFencedCodeBlocks(normalized));
+  const regex = /\[\[((?:(?!\[\[|\]\]|\r|\n).)+)\]\]/g;
+  let match: RegExpExecArray | null = regex.exec(masked);
+  while (match !== null) {
+    if (match[1].trim().toLowerCase() === target) {
+      return true;
+    }
+    match = regex.exec(masked);
+  }
+  return false;
+}
+
+function waitForDraftWikiLink(
+  targetTitle: string,
+  targetNoteId: number,
+  timeoutMs = 600,
+): Promise<boolean> {
+  if (isUnmounted || notesStore.activeNote?.id !== targetNoteId) {
+    return Promise.resolve(false);
+  }
+  if (hasWikiLinkInText(notesStore.draft.content, targetTitle)) {
+    return Promise.resolve(true);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let stopWatch: (() => void) | null = null;
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      stopWatch?.();
+      stopWatch = null;
+      resolve(ok);
+    };
+
+    timer = setTimeout(() => {
+      const matched =
+        !isUnmounted &&
+        notesStore.activeNote?.id === targetNoteId &&
+        hasWikiLinkInText(notesStore.draft.content, targetTitle);
+      finish(matched);
+    }, timeoutMs);
+
+    stopWatch = watch(
+      [() => notesStore.draft.content, () => notesStore.activeNote?.id],
+      ([content, activeId]) => {
+        if (isUnmounted || activeId !== targetNoteId) {
+          finish(false);
+          return;
+        }
+        if (hasWikiLinkInText(content, targetTitle)) {
+          finish(true);
+        }
+      },
+      { flush: "sync" },
+    );
+  });
+}
+
+async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
+  const targetTitle = item.title.trim();
+  const active = notesStore.activeNote;
+  if (!targetTitle || !active) return;
+
+  if (hasWikiLinkInText(notesStore.draft.content, targetTitle)) {
+    ElMessage.info(`正文中已包含 [[${targetTitle}]]`);
+    return;
+  }
+
+  const targetNoteId = active.id;
+  const wikiLinkText = `[[${targetTitle}]]`;
+  insertMarkdownIntoEditor(wikiLinkText);
+
+  const syncedToDraft = await waitForDraftWikiLink(targetTitle, targetNoteId);
+  if (isUnmounted || notesStore.activeNote?.id !== targetNoteId) {
+    return;
+  }
+
+  let saved = false;
+  if (syncedToDraft && !notesStore.saving && !notesStore.conflictDialogVisible) {
+    saved = await notesStore.saveActiveNote(undefined, { silent: true });
+    if (isUnmounted || notesStore.activeNote?.id !== targetNoteId) {
+      return;
+    }
+  }
+
+  if (
+    saved &&
+    !notesStore.isDirty &&
+    !notesStore.conflictDialogVisible &&
+    notesStore.activeNote?.id === targetNoteId &&
+    hasWikiLinkInText(notesStore.activeNote.content, targetTitle)
+  ) {
+    backlinksRefreshKey.value += 1;
+    ElMessage.success(`已插入 [[${targetTitle}]] 并同步双链`);
+  } else {
+    ElMessage.info(`已插入 [[${targetTitle}]] 到正文，请稍后手动或自动保存以同步双链`);
+  }
 }
 </script>
 
@@ -1401,7 +1993,7 @@ async function handleVersionRestored(restored: NoteDetail) {
               <el-icon><PriceTag /></el-icon>
               <span>标签</span>
             </span>
-            <div class="prop-control">
+            <div class="prop-control tags-prop-control">
               <el-select
                 v-model="notesStore.draft.tags"
                 multiple
@@ -1423,6 +2015,19 @@ async function handleVersionRestored(restored: NoteDetail) {
                   </span>
                 </el-option>
               </el-select>
+
+              <el-button
+                v-if="showAiStatus"
+                size="small"
+                plain
+                type="primary"
+                class="ai-tag-suggest-btn"
+                :icon="MagicStick"
+                :disabled="!notesStore.activeNote || tagSuggestApplying"
+                @click="openTagSuggestDialog"
+              >
+                AI 建议标签
+              </el-button>
             </div>
           </div>
         </div>
@@ -1473,13 +2078,94 @@ async function handleVersionRestored(restored: NoteDetail) {
           </MdEditor>
         </div>
 
-        <BacklinksPanel
-          :note-id="notesStore.activeNote.id"
-          :updated-at="notesStore.activeNote.updated_at"
-          :refresh-key="backlinksRefreshKey"
-          @select-note="handleSelectRelatedNote"
-          @create-by-title="openOrCreateWikiTitle"
-        />
+        <div class="doc-bottom-panels">
+          <!-- 折叠「对照原图」与「AI 高精度重识」卡片（仅含原图笔记展示） -->
+          <section
+            v-if="ocrInfo?.has_source_image && ocrInfo.ocr?.image_url"
+            class="ocr-compare-panel"
+            aria-label="对照原图"
+          >
+            <div class="ocr-card-header">
+              <button
+                type="button"
+                class="ocr-toggle-btn"
+                :aria-expanded="!ocrCardCollapsed"
+                @click="ocrCardCollapsed = !ocrCardCollapsed"
+              >
+                <el-icon class="ocr-toggle-icon">
+                  <ArrowRight v-if="ocrCardCollapsed" />
+                  <ArrowDown v-else />
+                </el-icon>
+                <el-icon class="ocr-brand-icon"><Picture /></el-icon>
+                <span class="ocr-panel-title">对照原图</span>
+                <el-tag
+                  size="small"
+                  effect="light"
+                  :type="ocrInfo.ocr.engine === 'vision_llm' ? 'primary' : 'success'"
+                >
+                  {{ ocrInfo.ocr.engine === "vision_llm" ? "AI Vision" : "RapidOCR" }}
+                </el-tag>
+                <span v-if="ocrInfo.ocr.confidence > 0" class="ocr-conf-badge">
+                  置信度 {{ Math.round(ocrInfo.ocr.confidence * 100) }}%
+                </span>
+              </button>
+
+              <el-tooltip
+                :disabled="showAiStatus"
+                content="未配置 AI 服务（LLM_API_KEY），请在服务端配置后使用"
+                placement="top"
+              >
+                <el-button
+                  size="small"
+                  type="primary"
+                  plain
+                  class="ocr-reocr-btn"
+                  :class="{ 'is-ai-unconfigured': !showAiStatus }"
+                  :icon="MagicStick"
+                  :loading="reocrLoading"
+                  :disabled="reocrLoading || notesStore.saving"
+                  @click.stop="handleReocrWithVision"
+                >
+                  AI 高精度重识
+                </el-button>
+              </el-tooltip>
+            </div>
+
+            <div v-if="!ocrCardCollapsed" class="ocr-card-content">
+              <div class="ocr-thumb-wrap">
+                <el-image
+                  :src="ocrInfo.ocr.image_url"
+                  :preview-src-list="[ocrInfo.ocr.image_url]"
+                  preview-teleported
+                  fit="contain"
+                  class="ocr-source-thumb"
+                />
+              </div>
+              <div class="ocr-meta-info">
+                <span v-if="getOcrReasonLabel(ocrInfo.ocr.upgrade_reason)" class="ocr-reason-text">
+                  {{ getOcrReasonLabel(ocrInfo.ocr.upgrade_reason) }}
+                </span>
+                <span class="ocr-zoom-tip">点击缩略图可放大预览原图，重识前将自动保留历史版本</span>
+              </div>
+            </div>
+          </section>
+
+          <BacklinksPanel
+            :note-id="notesStore.activeNote.id"
+            :updated-at="notesStore.activeNote.updated_at"
+            :refresh-key="backlinksRefreshKey"
+            @select-note="handleSelectRelatedNote"
+            @create-by-title="openOrCreateWikiTitle"
+          />
+
+          <RelatedNotesPanel
+            :note-id="notesStore.activeNote.id"
+            :refresh-key="relatedRefreshKey"
+            :draft-content="notesStore.draft.content"
+            @select-note="handleSelectRelatedNote"
+            @insert-wiki-link="handleInsertRelatedWikiLink"
+          />
+        </div>
 
         <div class="doc-footer-meta">
           <span>{{ notesStore.wordCount }} 字符</span>
@@ -1514,6 +2200,122 @@ async function handleVersionRestored(restored: NoteDetail) {
       :note-id="notesStore.activeNote?.id ?? null"
       :note-title="activeNoteTitle"
     />
+
+    <!-- AI 建议标签预览与勾选弹窗 -->
+    <el-dialog
+      v-model="tagSuggestDialogVisible"
+      title="AI 建议标签"
+      width="min(500px, 94vw)"
+      append-to-body
+      :close-on-click-modal="!tagSuggestApplying"
+      :close-on-press-escape="!tagSuggestApplying"
+      :show-close="!tagSuggestApplying"
+    >
+      <div class="tag-suggest-body">
+        <p class="tag-suggest-hint">
+          优先从你的已有标签库中匹配，不足时补充至多 2 个新标签。勾选后可一键绑定到当前笔记。
+        </p>
+
+        <el-alert
+          v-if="tagSuggestError"
+          :title="tagSuggestError"
+          type="error"
+          show-icon
+          :closable="false"
+        />
+
+        <div v-if="tagSuggestLoading" class="tag-suggest-loading">
+          <el-skeleton :rows="4" animated />
+        </div>
+
+        <div v-else-if="tagSuggestions.length === 0 && !tagSuggestError" class="tag-suggest-empty">
+          暂无可推荐标签，可补充更多正文内容后重试。
+        </div>
+
+        <template v-else-if="tagSuggestions.length > 0">
+          <div class="tag-suggest-toolbar">
+            <el-checkbox
+              :model-value="isAllTagsSelected"
+              :indeterminate="isTagIndeterminate"
+              :disabled="tagSuggestApplying"
+              @change="toggleSelectAllTags"
+            >
+              全选 ({{ selectedTagNames.length }}/{{ tagSuggestions.length }})
+            </el-checkbox>
+
+            <el-button
+              link
+              type="primary"
+              size="small"
+              :icon="RefreshRight"
+              :disabled="tagSuggestLoading || tagSuggestApplying"
+              @click="fetchTagSuggestions"
+            >
+              重新生成
+            </el-button>
+          </div>
+
+          <el-checkbox-group
+            v-model="selectedTagNames"
+            :disabled="tagSuggestApplying"
+            class="tag-suggest-list"
+          >
+            <div
+              v-for="item in tagSuggestions"
+              :key="item.name"
+              class="tag-suggest-item"
+            >
+              <el-checkbox :value="item.name" class="tag-suggest-checkbox">
+                <span class="tag-suggest-label">
+                  <span
+                    class="suggest-tag-dot"
+                    :style="{ backgroundColor: item.color || '#3B82F6' }"
+                  />
+                  <span class="suggest-tag-name">{{ item.name }}</span>
+                </span>
+              </el-checkbox>
+
+              <div class="tag-suggest-badges">
+                <span v-if="isSuggestionAlreadyBound(item)" class="tag-bound-badge">
+                  已添加
+                </span>
+                <span
+                  class="tag-source-badge"
+                  :class="item.is_existing ? 'is-existing' : 'is-new'"
+                >
+                  {{ item.is_existing ? "已有标签" : "新建标签" }}
+                </span>
+              </div>
+            </div>
+          </el-checkbox-group>
+        </template>
+      </div>
+
+      <template #footer>
+        <div class="tag-suggest-footer">
+          <el-button :disabled="tagSuggestApplying" @click="tagSuggestDialogVisible = false">
+            取消
+          </el-button>
+          <el-button
+            type="primary"
+            plain
+            :loading="tagSuggestApplying"
+            :disabled="tagSuggestLoading || tagSuggestApplying || selectedTagNames.length === 0"
+            @click="applyTagSuggestions(selectedTagNames)"
+          >
+            应用选中 ({{ selectedTagNames.length }})
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="tagSuggestApplying"
+            :disabled="tagSuggestLoading || tagSuggestApplying || tagSuggestions.length === 0"
+            @click="applyTagSuggestions()"
+          >
+            全部应用
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
 
     <WikiLinkSuggestPopover
       :visible="wikiSuggestVisible"
@@ -1999,7 +2801,7 @@ async function handleVersionRestored(restored: NoteDetail) {
 /* 极简文档正文编辑器区 */
 .doc-body {
   flex: 1;
-  min-height: 220px;
+  min-height: 150px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -2096,6 +2898,20 @@ async function handleVersionRestored(restored: NoteDetail) {
 .doc-md-editor :deep(.pkm-wiki-link:hover) {
   background-color: rgba(37, 99, 235, 0.16);
   color: #1d4ed8;
+}
+
+.doc-bottom-panels {
+  flex-shrink: 0;
+  max-height: min(26vh, 210px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.doc-bottom-panels :deep(.backlinks-content),
+.doc-bottom-panels :deep(.related-content) {
+  max-height: none;
+  overflow-y: visible;
+  overscroll-behavior: auto;
 }
 
 .doc-footer-meta {
@@ -2318,8 +3134,340 @@ async function handleVersionRestored(restored: NoteDetail) {
     padding: 10px 6px 20px;
   }
 
+  .doc-bottom-panels {
+    max-height: none;
+    overflow-y: visible;
+    overscroll-behavior: auto;
+  }
+
   .conflict-diff-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ==================== M8：AI 建议标签 / 对照原图卡片 ==================== */
+.tags-prop-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tags-select {
+  flex: 1;
+  min-width: 180px;
+}
+
+.ai-tag-suggest-btn {
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+
+.ocr-compare-panel {
+  flex-shrink: 0;
+  margin-top: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(55, 53, 47, 0.08);
+  background-color: #fafaf9;
+  overflow: hidden;
+}
+
+.ocr-card-header {
+  min-height: 36px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ocr-card-header:hover {
+  background-color: rgba(55, 53, 47, 0.04);
+}
+
+.ocr-toggle-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  height: auto;
+  border: none;
+  background: transparent;
+  padding: 0;
+  padding-block: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: #37352f;
+  text-align: left;
+  flex-wrap: wrap;
+}
+
+.ocr-toggle-icon {
+  font-size: 12px;
+  color: #8f8e88;
+  flex-shrink: 0;
+}
+
+.ocr-brand-icon {
+  font-size: 14px;
+  color: #5f5e58;
+  flex-shrink: 0;
+}
+
+.ocr-panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #37352f;
+  flex-shrink: 0;
+}
+
+.ocr-conf-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: rgba(55, 53, 47, 0.07);
+  font-size: 11px;
+  color: #6b6a65;
+  flex-shrink: 0;
+}
+
+.ocr-reocr-btn {
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+
+.ocr-reocr-btn.is-ai-unconfigured {
+  opacity: 0.6;
+  filter: grayscale(0.45);
+}
+
+.ocr-card-content {
+  max-height: none;
+  overflow-y: visible;
+  overscroll-behavior: auto;
+  padding: 10px 12px;
+  border-top: 1px solid rgba(55, 53, 47, 0.06);
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ocr-thumb-wrap {
+  border-radius: 10px;
+  border: 1px solid rgba(55, 53, 47, 0.08);
+  background-color: #ffffff;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ocr-source-thumb {
+  width: 120px;
+  height: 120px;
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+
+.ocr-meta-info {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: #5f5e58;
+  line-height: 1.5;
+}
+
+.ocr-reason-text {
+  font-weight: 500;
+  color: #37352f;
+}
+
+.ocr-zoom-tip {
+  color: #8f8e88;
+}
+
+.tag-suggest-body {
+  max-height: min(64dvh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 2px;
+}
+
+.tag-suggest-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #6b6a65;
+  line-height: 1.5;
+}
+
+.tag-suggest-empty {
+  padding: 16px 8px;
+  text-align: center;
+  font-size: 13px;
+  color: #8f8e88;
+}
+
+.tag-suggest-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.tag-suggest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.tag-suggest-item {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid rgba(55, 53, 47, 0.08);
+  background-color: #fafaf9;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tag-suggest-item:hover {
+  border-color: rgba(37, 99, 235, 0.25);
+  background-color: #ffffff;
+}
+
+.tag-suggest-checkbox {
+  min-width: 0;
+  flex: 1 1 160px;
+  width: 100%;
+  height: auto;
+  margin-right: 0;
+  white-space: normal;
+  align-items: flex-start;
+}
+
+.tag-suggest-checkbox :deep(.el-checkbox),
+.tag-suggest-item :deep(.el-checkbox) {
+  width: 100%;
+  height: auto;
+  margin-right: 0;
+  white-space: normal;
+  align-items: flex-start;
+}
+
+.tag-suggest-checkbox :deep(.el-checkbox__label),
+.tag-suggest-item :deep(.el-checkbox__label) {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+.tag-suggest-label {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  color: #1f2329;
+}
+
+.suggest-tag-dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.suggest-tag-name {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tag-suggest-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tag-bound-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: rgba(55, 53, 47, 0.08);
+  color: #6b6a65;
+  font-size: 11px;
+}
+
+.tag-source-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.tag-source-badge.is-existing {
+  background-color: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+.tag-source-badge.is-new {
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+.tag-suggest-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tag-suggest-footer :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+@media (max-width: 767px) {
+  .ocr-card-content,
+  .doc-bottom-panels :deep(.backlinks-content),
+  .doc-bottom-panels :deep(.related-content) {
+    max-height: clamp(140px, 22vh, 200px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .ocr-card-header {
+    flex-wrap: wrap;
+    padding: 6px 10px;
+  }
+
+  .ocr-reocr-btn {
+    width: 100%;
+  }
+
+  .tag-suggest-footer {
+    justify-content: stretch;
+  }
+
+  .tag-suggest-footer :deep(.el-button) {
+    flex: 1 1 auto;
   }
 }
 </style>

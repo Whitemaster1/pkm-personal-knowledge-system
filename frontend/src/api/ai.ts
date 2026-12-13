@@ -1,6 +1,6 @@
 import axios from "axios";
 import http, { ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY } from "./http";
-import type { IndexStatus, PaginatedResponse, PaginationQueryParams } from "./notes";
+import type { IndexStatus, NoteDetail, PaginatedResponse, PaginationQueryParams } from "./notes";
 
 export type AiFeedbackValue = -1 | 0 | 1;
 export type AiScopeCategory = number | "unclassified" | null;
@@ -121,6 +121,86 @@ export interface AiFeedbackResponse {
   feedback: AiFeedbackValue;
 }
 
+// ==================== M8：自动打标 / 语义关联推荐 / 混合拍照识图 ====================
+
+export interface SuggestTagsPayload {
+  apply?: boolean;
+  selected_names?: string[];
+}
+
+export interface TagSuggestionItem {
+  name: string;
+  is_existing: boolean;
+  tag_id: number | null;
+  color: string;
+}
+
+export interface SuggestTagsResponse {
+  note_id: number;
+  applied: boolean;
+  suggestions: TagSuggestionItem[];
+}
+
+export type RelatedStrategy = "hybrid" | "bm25_fallback";
+
+export interface RelatedNoteItem {
+  note_id: number;
+  title: string;
+  score: number;
+  snippet: string;
+  already_linked: boolean;
+  updated_at: string;
+}
+
+export interface RelatedNotesResponse {
+  note_id: number;
+  strategy: RelatedStrategy;
+  items: RelatedNoteItem[];
+}
+
+export type OcrEngine = "rapidocr" | "vision_llm";
+
+export interface BaseOcrInfo {
+  engine: OcrEngine;
+  confidence: number;
+  upgraded_to_vision: boolean;
+  upgrade_reason: string;
+  attachment_id: number | null;
+  image_url: string;
+}
+
+export interface FromImageOcrInfo extends BaseOcrInfo {
+  warning: string;
+}
+
+export interface NoteOcrRecordInfo extends BaseOcrInfo {
+  created_at: string;
+  updated_at: string;
+  warning?: string;
+}
+
+export interface CreateNoteFromImagePayload {
+  image: File;
+  title?: string;
+  category?: number | null;
+  prefer_vision?: boolean;
+}
+
+export interface CreateNoteFromImageResponse {
+  note: NoteDetail;
+  ocr: FromImageOcrInfo;
+}
+
+export interface NoteOcrInfoResponse {
+  has_source_image: boolean;
+  ocr: NoteOcrRecordInfo | null;
+}
+
+export interface ReocrVisionResponse {
+  note: NoteDetail;
+  ocr: NoteOcrRecordInfo;
+}
+
 export interface AiStreamCallbacks {
   onTrace?: (payload: AiTraceEvent) => void;
   onDelta?: (payload: AiDeltaEvent) => void;
@@ -215,6 +295,35 @@ async function parseFetchError(response: Response): Promise<AiApiError> {
   } catch {
     return new AiApiError(trimmed, response.status);
   }
+}
+
+/**
+ * 将 Axios 错误归一化为带 status 与 code 的 AiApiError（保留中文提示并友好处理超时/断网）。
+ * 因 AiApiError extends Error，调用 notes.ts 的 extractApiError(err) 时也能直接返回其 message。
+ */
+export function parseAxiosAiError(err: unknown, fallback = "AI 请求失败，请稍后重试"): AiApiError {
+  if (err instanceof AiApiError) {
+    return err;
+  }
+  if (!axios.isAxiosError(err)) {
+    if (err instanceof Error && err.message.trim()) {
+      return new AiApiError(err.message.trim());
+    }
+    return new AiApiError(fallback);
+  }
+
+  const status = err.response?.status;
+  if (!err.response) {
+    if (err.code === "ECONNABORTED" || err.message.toLowerCase().includes("timeout")) {
+      return new AiApiError("请求超时，AI 服务响应较慢，请稍后重试", status, err.code);
+    }
+    return new AiApiError("网络连接异常，请检查后端服务是否正常", status, err.code);
+  }
+
+  const data = err.response.data as Record<string, unknown> | undefined;
+  const code = typeof data?.code === "string" ? data.code : undefined;
+  const message = extractMessageFromParsed(data) ?? fallback;
+  return new AiApiError(message, status, code);
 }
 
 function clearTokensAndRedirect(): void {
@@ -495,5 +604,109 @@ export async function askAiStream(
     } catch {
       // ignore release errors
     }
+  }
+}
+
+const AI_TAG_SUGGEST_TIMEOUT_MS = 45000;
+const AI_VISION_TIMEOUT_MS = 60000;
+
+/**
+ * 为指定笔记生成（或直接应用）AI 标签建议（优先已有标签，不足时补充至多 2 个新标签）。
+ */
+export async function suggestNoteTags(
+  noteId: number,
+  payload: SuggestTagsPayload = {},
+): Promise<SuggestTagsResponse> {
+  try {
+    const { data } = await http.post<SuggestTagsResponse>(
+      `/notes/${noteId}/suggest-tags/`,
+      payload,
+      { timeout: AI_TAG_SUGGEST_TIMEOUT_MS },
+    );
+    return data;
+  } catch (err: unknown) {
+    throw parseAxiosAiError(err, "获取 AI 标签建议失败");
+  }
+}
+
+/**
+ * 获取当前笔记的语义关联推荐列表（支持混合检索与无 Key 时的本地 BM25 降级）。
+ */
+export async function getRelatedNotes(
+  noteId: number,
+  limit = 5,
+): Promise<RelatedNotesResponse> {
+  try {
+    const { data } = await http.get<RelatedNotesResponse>(`/notes/${noteId}/related/`, {
+      params: { limit },
+    });
+    return data;
+  } catch (err: unknown) {
+    throw parseAxiosAiError(err, "获取关联笔记推荐失败");
+  }
+}
+
+/**
+ * 通过拍照/上传图片识图创建笔记（默认优先本地 RapidOCR，可指定 prefer_vision）。
+ * 直接传递 FormData（不手动覆盖 Content-Type，由浏览器自动注入 multipart boundary）。
+ */
+export async function createNoteFromImage(
+  payload: CreateNoteFromImagePayload,
+): Promise<CreateNoteFromImageResponse> {
+  const formData = new FormData();
+  formData.append("image", payload.image);
+
+  const trimmedTitle = payload.title?.trim();
+  if (trimmedTitle) {
+    formData.append("title", trimmedTitle);
+  }
+
+  if (
+    typeof payload.category === "number" &&
+    Number.isInteger(payload.category) &&
+    payload.category > 0
+  ) {
+    formData.append("category", String(payload.category));
+  }
+
+  formData.append("prefer_vision", payload.prefer_vision ? "true" : "false");
+
+  try {
+    const { data } = await http.post<CreateNoteFromImageResponse>(
+      "/notes/from-image/",
+      formData,
+      { timeout: AI_VISION_TIMEOUT_MS },
+    );
+    return data;
+  } catch (err: unknown) {
+    throw parseAxiosAiError(err, "拍照识图创建笔记失败");
+  }
+}
+
+/**
+ * 获取笔记的原图附件与 OCR 识别元数据。
+ */
+export async function getNoteOcrInfo(noteId: number): Promise<NoteOcrInfoResponse> {
+  try {
+    const { data } = await http.get<NoteOcrInfoResponse>(`/notes/${noteId}/ocr-info/`);
+    return data;
+  } catch (err: unknown) {
+    throw parseAxiosAiError(err, "获取原图识图信息失败");
+  }
+}
+
+/**
+ * 使用高精度 Vision LLM 重新识别已有原图并更新笔记正文（自动留存原稿版本快照）。
+ */
+export async function reocrNoteWithVision(noteId: number): Promise<ReocrVisionResponse> {
+  try {
+    const { data } = await http.post<ReocrVisionResponse>(
+      `/notes/${noteId}/reocr-vision/`,
+      {},
+      { timeout: AI_VISION_TIMEOUT_MS },
+    );
+    return data;
+  } catch (err: unknown) {
+    throw parseAxiosAiError(err, "AI 高精度重识失败");
   }
 }

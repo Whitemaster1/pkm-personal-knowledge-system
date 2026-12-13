@@ -7,7 +7,12 @@ from apps.ai.views import (
     AILogFeedbackView,
     AILogListView,
     AINoteReindexView,
+    AINoteRelatedView,
+    AINoteSuggestTagsView,
     AIStatusView,
+    NoteFromImageView,
+    NoteOCRInfoView,
+    NoteReOCRView,
 )
 
 urlpatterns = [
@@ -20,8 +25,33 @@ urlpatterns = [
         name="ai-log-feedback",
     ),
     path(
+        "notes/from-image/",
+        NoteFromImageView.as_view(),
+        name="ai-note-from-image",
+    ),
+    path(
         "notes/<int:id>/reindex/",
         AINoteReindexView.as_view(),
         name="ai-note-reindex",
+    ),
+    path(
+        "notes/<int:id>/suggest-tags/",
+        AINoteSuggestTagsView.as_view(),
+        name="ai-note-suggest-tags",
+    ),
+    path(
+        "notes/<int:id>/related/",
+        AINoteRelatedView.as_view(),
+        name="ai-note-related",
+    ),
+    path(
+        "notes/<int:id>/ocr-info/",
+        NoteOCRInfoView.as_view(),
+        name="ai-note-ocr-info",
+    ),
+    path(
+        "notes/<int:id>/reocr-vision/",
+        NoteReOCRView.as_view(),
+        name="ai-note-reocr-vision",
     ),
 ]

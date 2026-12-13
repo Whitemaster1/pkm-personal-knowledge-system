@@ -178,7 +178,7 @@
       }
       ```
 
-### 5. AI 引擎（模块 5 · M7 已实现 · M8 进行中 · M9 规划）
+### 5. AI 引擎（模块 5 · M7/M8 已实现 · M9 离线评测规划）
 
 - **AI 状态与索引统计（M7 已实现）**：
   - `GET /api/ai/status/`（JWT）：返回当前 AI 配置状态与当前用户活跃笔记索引统计（未配置 Key 时正常返回 `200`，绝不报错）：
@@ -217,7 +217,7 @@
     - 当 `stream=false`：返回 `200 OK` JSON，包含 `{log_id, answer, citations, trace: {retrieval_ms, scope, chunks}, latency_ms, model_name}`。
   - `GET /api/ai/logs/`（JWT，标准分页 `StandardPagination`）：按 `-created_at, -id` 倒序返回当前用户历史问答日志（含 `id, question, answer, scope_json, retrieved_chunks, citations, model_name, latency_ms, retrieval_ms, feedback, created_at`）。
   - `POST /api/ai/logs/{id}/feedback/`（JWT）：提交赞/踩反馈 `{"feedback": 1 | -1 | 0}`，仅允许操作本人日志（他人或不存在/非法 pk 返 `404`），返回 `{id, feedback}`。
-- **自动打标签与语义关联推荐（M8 进行中）**：
+- **自动打标签与语义关联推荐（M8 已实现）**：
   - `POST /api/notes/{id}/suggest-tags/`（JWT）：校验笔记归属当前用户且未软删除（否则 `404`；非法/超 64 位 pk 返 `404`）；未配置 AI Key 返 `503`（`code: "ai_not_configured"`）。
     - 请求体（可选）：`{"apply": false}`（默认 `false` 仅返回建议；传 `true` 时自动创建缺失新标签并绑定到该笔记）。
     - 核心规则：向 LLM 提供用户已有全部标签列表，**严格优先复用已有标签**，仅在已有标签无法覆盖时补充至多 2 个新标签，总计返回 `3~5` 条按 `iexact` 去重建议：`{"note_id": 12, "applied": false, "suggestions": [{"name": "Markdown", "is_existing": true, "tag_id": 2, "color": "#10B981"}, {"name": "优化技巧", "is_existing": false, "tag_id": null, "color": "#3B82F6"}]}`。
@@ -225,7 +225,7 @@
   - `GET /api/notes/{id}/related/?limit=5`（JWT）：校验笔记归属且未软删除（否则 `404`）；严格限定 `owner=request.user` 且 `is_deleted=False`、排除当前笔记自身。
     - 已配置 AI 且存在向量时走 ChromaDB 语义 + BM25 混合排序（`strategy: "hybrid"`）；未配置 AI 或尚未索引时优雅降级为纯本地中英文 BM25 相似度推荐（`strategy: "bm25_fallback"`，永远返回 `200 OK`）。
     - 返回：`{"note_id": 12, "strategy": "hybrid" | "bm25_fallback", "items": [{"note_id": 8, "title": "相关笔记", "score": 0.82, "snippet": "...", "already_linked": false, "updated_at": "..."}]}`。
-- **混合拍照识图路由与 AI 高精度重识（M8 进行中）**：
+- **混合拍照识图路由与 AI 高精度重识（M8 已实现）**：
   - `POST /api/notes/from-image/`（JWT，`multipart/form-data`）：接受 `image`（必填，≤10MB，Pillow 验真，禁 SVG/HTML/脚本）及可选 `title`、`category`（默认 `null` 即「未分类收件箱」，零必填；传他人分类返 `400`）、`prefer_vision`（`true`/`false`，默认 `false`，用户手动勾选「含公式/手写」）。
     - 混合路由：
       - 默认 `prefer_vision=false`：后端优先执行本地免费 `RapidOCR`，计算平均置信度 `confidence` 与数学公式/手写特征；若低置信度（`< 0.72`）、识别文本过短或检测到公式特征且已配置 AI Key，则自动升级调用云端 Vision LLM（`VISION_MODEL` 缺省回落 `effective_llm_model`）输出带 LaTeX 的 Markdown（`upgraded_to_vision: true`）；未配置 AI Key 时保留 RapidOCR 结果并附带升级提示 `warning`。

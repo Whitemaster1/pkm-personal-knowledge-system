@@ -59,3 +59,75 @@ class AIQueryLog(models.Model):
     def __str__(self) -> str:
         preview = (self.question or "").strip()[:32]
         return f"AIQueryLog#{self.pk}({self.owner_id}: {preview})"
+
+
+class OCREngine(models.TextChoices):
+    """拍照识图 OCR 引擎枚举。"""
+
+    RAPIDOCR = "rapidocr", "RapidOCR"
+    VISION_LLM = "vision_llm", "Vision LLM"
+
+
+class NoteOCRRecord(models.Model):
+    """拍照识图笔记与原图附件的 OCR 识别元数据记录。"""
+
+    OCREngine = OCREngine
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="ocr_records",
+        verbose_name="所属用户",
+    )
+    note = models.OneToOneField(
+        "notes.Note",
+        on_delete=models.CASCADE,
+        related_name="ocr_record",
+        verbose_name="关联笔记",
+    )
+    attachment = models.ForeignKey(
+        "attachments.Attachment",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="ocr_records",
+        verbose_name="关联原图附件",
+    )
+    engine = models.CharField(
+        max_length=20,
+        choices=OCREngine.choices,
+        default=OCREngine.RAPIDOCR,
+        verbose_name="识别引擎",
+    )
+    confidence = models.FloatField(default=0.0, verbose_name="平均置信度")
+    upgraded_to_vision = models.BooleanField(
+        default=False,
+        verbose_name="是否升级至视觉模型",
+    )
+    upgrade_reason = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        verbose_name="升级原因",
+    )
+    raw_text = models.TextField(blank=True, default="", verbose_name="原始识别文本")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
+
+    class Meta:
+        db_table = "ai_note_ocr_record"
+        verbose_name = "笔记 OCR 识别记录"
+        verbose_name_plural = "笔记 OCR 识别记录"
+        ordering: ClassVar[list[str]] = ["-created_at", "-id"]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(
+                fields=["owner", "-created_at"],
+                name="idx_ocr_owner_created",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"NoteOCRRecord#{self.pk}"
+            f"(note={self.note_id}, engine={self.engine}, upgraded={self.upgraded_to_vision})"
+        )

@@ -9,6 +9,8 @@ from django.http import Http404, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, renderers, status
+from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
@@ -22,16 +24,38 @@ from apps.ai.serializers import (
     AILogFeedbackResponseSerializer,
     AIQueryLogSerializer,
     AIStatusResponseSerializer,
+    NoteFromImageRequestSerializer,
+    NoteFromImageResponseSerializer,
+    NoteOCRInfoResponseSerializer,
     NoteReindexResponseSerializer,
+    NoteReOCRResponseSerializer,
+    NoteSuggestTagsRequestSerializer,
+    NoteSuggestTagsResponseSerializer,
+    RelatedNotesQuerySerializer,
+    RelatedNotesResponseSerializer,
 )
-from apps.ai.services.client import AIUpstreamError, get_ai_settings, is_ai_configured
+from apps.ai.services.client import (
+    AIConfigurationError,
+    AIUpstreamError,
+    get_ai_settings,
+    is_ai_configured,
+)
 from apps.ai.services.indexer import index_note
+from apps.ai.services.ocr import (
+    OCRServiceUnavailableError,
+    SourceImageMissingError,
+    create_note_from_image,
+    get_note_ocr_info,
+    reocr_note_with_vision,
+)
 from apps.ai.services.rag import (
     RagScope,
     resolve_scoped_notes,
     run_rag_answer,
     stream_rag_answer,
 )
+from apps.ai.services.related import get_related_notes
+from apps.ai.services.tagging import suggest_tags_for_note
 from apps.ai.signals import dispatch_note_index
 from apps.common.pagination import StandardPagination
 from apps.notes.models import IndexStatus, Note
@@ -311,5 +335,227 @@ class AILogFeedbackView(APIView):
 
         out = AILogFeedbackResponseSerializer(
             {"id": log.id, "feedback": log.feedback}
+        )
+        return Response(out.data, status=status.HTTP_200_OK)
+
+
+class AINoteSuggestTagsView(APIView):
+    """已有标签优先的笔记 AI 智能打标建议与应用接口。"""
+
+    serializer_class = NoteSuggestTagsRequestSerializer
+
+    @extend_schema(
+        summary="AI 建议笔记标签（已有标签优先）",
+        request=NoteSuggestTagsRequestSerializer,
+        responses={
+            200: NoteSuggestTagsResponseSerializer,
+            502: AIErrorSerializer,
+            503: AIErrorSerializer,
+        },
+        tags=["AI 引擎"],
+    )
+    def post(self, request, id: int):
+        note_pk = parse_int64_pk(id)
+        note = get_object_or_404(
+            Note,
+            pk=note_pk,
+            owner=request.user,
+            is_deleted=False,
+        )
+
+        if not is_ai_configured():
+            return _not_configured_response()
+
+        req_serializer = NoteSuggestTagsRequestSerializer(data=request.data)
+        req_serializer.is_valid(raise_exception=True)
+        data = req_serializer.validated_data
+
+        try:
+            payload = suggest_tags_for_note(
+                note,
+                user=request.user,
+                apply=bool(data.get("apply", False)),
+                selected_names=data.get("selected_names"),
+            )
+        except AIConfigurationError:
+            return _not_configured_response()
+        except AIUpstreamError as exc:
+            return Response(
+                {
+                    "detail": str(exc) or "AI 标签推荐服务调用失败，请稍后重试",
+                    "code": "ai_upstream_error",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        out = NoteSuggestTagsResponseSerializer(payload)
+        return Response(out.data, status=status.HTTP_200_OK)
+
+
+class AINoteRelatedView(APIView):
+    """语义关联推荐接口（向量 + BM25 混合排序，无 Key/未索引自动降级 BM25）。"""
+
+    serializer_class = RelatedNotesResponseSerializer
+
+    @extend_schema(
+        summary="获取语义关联推荐笔记",
+        parameters=[RelatedNotesQuerySerializer],
+        responses={200: RelatedNotesResponseSerializer},
+        tags=["AI 引擎"],
+    )
+    def get(self, request, id: int):
+        note_pk = parse_int64_pk(id)
+        note = get_object_or_404(
+            Note,
+            pk=note_pk,
+            owner=request.user,
+            is_deleted=False,
+        )
+
+        if (
+            "limit" in request.query_params
+            and not str(request.query_params.get("limit") or "").strip()
+        ):
+            raise ValidationError({"limit": ["limit 必须为 1 到 20 之间的整数"]})
+
+        query_serializer = RelatedNotesQuerySerializer(data=request.query_params)
+        query_serializer.is_valid(raise_exception=True)
+        limit = int(query_serializer.validated_data["limit"])
+
+        payload = get_related_notes(note, user=request.user, limit=limit)
+        out = RelatedNotesResponseSerializer(payload)
+        return Response(out.data, status=status.HTTP_200_OK)
+
+
+class NoteFromImageView(APIView):
+    """混合拍照识图创建笔记（RapidOCR 优先 + 自动/手动升级 Vision LLM）。"""
+
+    parser_classes = (MultiPartParser, FormParser)
+    serializer_class = NoteFromImageRequestSerializer
+
+    @extend_schema(
+        summary="拍照识图创建笔记",
+        request={"multipart/form-data": NoteFromImageRequestSerializer},
+        responses={
+            201: NoteFromImageResponseSerializer,
+            400: AIErrorSerializer,
+            502: AIErrorSerializer,
+            503: AIErrorSerializer,
+        },
+        tags=["AI 引擎"],
+    )
+    def post(self, request):
+        req_serializer = NoteFromImageRequestSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+        req_serializer.is_valid(raise_exception=True)
+        data = req_serializer.validated_data
+
+        try:
+            note, ocr_payload = create_note_from_image(
+                user=request.user,
+                uploaded_file=data["image"],
+                validated_image=req_serializer.get_validated_image(),
+                title=data.get("title", ""),
+                category=data.get("category"),
+                prefer_vision=bool(data.get("prefer_vision", False)),
+            )
+        except (AIConfigurationError, OCRServiceUnavailableError) as exc:
+            return Response(
+                {
+                    "detail": str(exc) or "AI 服务未配置，请先配置 LLM_API_KEY",
+                    "code": "ai_not_configured",
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except AIUpstreamError as exc:
+            return Response(
+                {
+                    "detail": str(exc) or "视觉模型识图服务调用失败，请稍后重试",
+                    "code": "ai_upstream_error",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        out = NoteFromImageResponseSerializer(
+            {"note": note, "ocr": ocr_payload},
+            context={"request": request},
+        )
+        return Response(out.data, status=status.HTTP_201_CREATED)
+
+
+class NoteOCRInfoView(APIView):
+    """获取笔记关联原图与 OCR 识别元数据。"""
+
+    serializer_class = NoteOCRInfoResponseSerializer
+
+    @extend_schema(
+        summary="获取笔记关联原图与 OCR 信息",
+        responses={200: NoteOCRInfoResponseSerializer},
+        tags=["AI 引擎"],
+    )
+    def get(self, request, id: int):
+        note_pk = parse_int64_pk(id)
+        note = get_object_or_404(
+            Note,
+            pk=note_pk,
+            owner=request.user,
+            is_deleted=False,
+        )
+        payload = get_note_ocr_info(note, user=request.user)
+        out = NoteOCRInfoResponseSerializer(payload)
+        return Response(out.data, status=status.HTTP_200_OK)
+
+
+class NoteReOCRView(APIView):
+    """使用 AI 视觉模型高精度重识笔记关联原图（生成版本快照并重建双链）。"""
+
+    serializer_class = NoteReOCRResponseSerializer
+
+    @extend_schema(
+        summary="使用 AI 视觉模型高精度重识原图",
+        request=None,
+        responses={
+            200: NoteReOCRResponseSerializer,
+            400: AIErrorSerializer,
+            502: AIErrorSerializer,
+            503: AIErrorSerializer,
+        },
+        tags=["AI 引擎"],
+    )
+    def post(self, request, id: int):
+        note_pk = parse_int64_pk(id)
+        note = get_object_or_404(
+            Note,
+            pk=note_pk,
+            owner=request.user,
+            is_deleted=False,
+        )
+
+        try:
+            fresh_note, ocr_payload = reocr_note_with_vision(note, user=request.user)
+        except SourceImageMissingError as exc:
+            return Response(
+                {
+                    "detail": str(exc) or "当前笔记缺少可重识的原图",
+                    "code": "source_image_missing",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except AIConfigurationError:
+            return _not_configured_response()
+        except AIUpstreamError as exc:
+            return Response(
+                {
+                    "detail": str(exc) or "视觉模型重识失败，请稍后重试",
+                    "code": "ai_upstream_error",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        out = NoteReOCRResponseSerializer(
+            {"note": fresh_note, "ocr": ocr_payload},
+            context={"request": request},
         )
         return Response(out.data, status=status.HTTP_200_OK)

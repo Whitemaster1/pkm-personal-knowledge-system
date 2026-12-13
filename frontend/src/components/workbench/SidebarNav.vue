@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type ElTree } from "element-plus";
 import {
   ArrowDown,
+  Camera,
   ChatDotRound,
   Close,
   Delete,
@@ -34,6 +35,7 @@ import {
 } from "@/api/notes";
 import { useNotesStore, type NoteFilterMode } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
+import PhotoCaptureDialog from "@/components/workbench/PhotoCaptureDialog.vue";
 
 const props = defineProps<{
   isMobile: boolean;
@@ -66,7 +68,19 @@ const taxonomyStore = useTaxonomyStore();
 const notesStore = useNotesStore();
 
 const treeRef = ref<InstanceType<typeof ElTree> | null>(null);
+const photoDialogVisible = ref(false);
 const isHomeRoute = computed(() => route.name === "home");
+
+function openPhotoCaptureDialog() {
+  photoDialogVisible.value = true;
+}
+
+function handlePhotoNoteSelected(noteId: number) {
+  if (props.isMobile) {
+    emit("collapseSidebar");
+  }
+  emit("selectNote", noteId);
+}
 
 watch(
   () =>
@@ -327,11 +341,21 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
         </button>
       </section>
 
-      <!-- 知识探索（全文搜索 & 知识图谱） -->
+      <!-- 知识探索（拍照识图、全文搜索 & 知识图谱） -->
       <section class="nav-section">
         <div class="section-header">
           <span class="section-title">知识探索</span>
         </div>
+
+        <button
+          type="button"
+          class="quick-item"
+          data-testid="sidebar-photo-capture-btn"
+          @click="openPhotoCaptureDialog"
+        >
+          <el-icon class="item-icon"><Camera /></el-icon>
+          <span>拍照识图</span>
+        </button>
 
         <button
           type="button"
@@ -669,6 +693,12 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
         </div>
       </section>
     </div>
+
+    <PhotoCaptureDialog
+      v-model:visible="photoDialogVisible"
+      :is-mobile="isMobile"
+      @select-note="handlePhotoNoteSelected"
+    />
   </div>
 </template>
 
