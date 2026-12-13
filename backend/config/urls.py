@@ -12,6 +12,10 @@ from drf_spectacular.views import (
 
 from apps.common.views import HealthCheckView
 
+admin.site.site_header = "PKM 个人知识管理系统后台"
+admin.site.site_title = "PKM 管理后台"
+admin.site.index_title = "系统运维与数据总览"
+
 urlpatterns = [
     path("admin/", admin.site.urls),
     # 健康检查与 OpenAPI 文档

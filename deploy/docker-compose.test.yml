@@ -1,0 +1,20 @@
+services:
+  backend-test:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+      args:
+        REQUIREMENTS_FILE: requirements/dev.txt
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.dev
+      DJANGO_SECRET_KEY: test-only-ephemeral-secret-key
+      DEBUG: "True"
+      ALLOWED_HOSTS: 127.0.0.1,localhost
+      CHROMA_PERSIST_DIR: /tmp/pkm_test_chroma
+      LLM_API_KEY: ""
+    command:
+      [
+        "sh",
+        "-c",
+        "python manage.py check && python manage.py makemigrations --check --dry-run && pytest -v",
+      ]

@@ -1,0 +1,261 @@
+{
+  "name": "PKM RAG Retrieval Evaluation Dataset (M9)",
+  "version": "1.0.0",
+  "description": "面向 PKM 个人知识库系统的中英文混合 RAG 检索对比评测集（18 篇多主题多章节知识库文档，21 条涵盖精确关键词、同义语义改写与跨概念综合查询）。",
+  "documents": [
+    {
+      "doc_id": 1,
+      "title": "深度学习优化器：SGD Momentum 与 AdamW 权重衰减解析",
+      "category": "ML/DL",
+      "tags": ["optimizer", "adamw", "pytorch", "deep-learning"],
+      "content": "# 优化器演进与数学原理\n\n## 一、一阶动量与自适应学习率\n\n在非凸神经网络损失曲面优化中，标准随机梯度下降（SGD）在峡谷地形容易产生高频震荡。引入动量项（Momentum）后，参数更新方向结合历史梯度的指数加权移动平均，有效加速沿主曲率方向的收敛。\n\nRMSProp 与 Adam 进一步引入梯度二阶矩估计，为每个参数自适应缩放步长。在 Adam 中，一阶矩估计 $m_t$ 与二阶矩估计 $v_t$ 均需经过偏差修正（Bias Correction），以消除训练初期零初始化带来的估计偏置。\n\n## 二、L2 正则与解耦权重衰减（Decoupled Weight Decay）\n\n传统实现将 L2 正则项直接加入损失函数，导致正则梯度同样被自适应二阶矩 $\\sqrt{\\hat{v}_t}$ 缩放，削弱了大梯度参数上的正则惩罚效果。Loshchilov 与 Hutter 提出的 **AdamW** 将权重衰减从梯度计算中解耦，在自适应步长更新之后直接按 $\\lambda \\theta_{t-1}$ 衰减权重。\n\n```python\noptimizer = torch.optim.AdamW(\n    model.parameters(),\n    lr=3e-4,\n    betas=(0.9, 0.999),\n    weight_decay=0.01,\n)\n```\n\n在 Transformer 与大语言模型微调实践中，AdamW 配合 Cosine Annealing 学习率调度和 Linear Warmup 已成为默认标准配置；通常还会对 LayerNorm 的 bias 与 weight 参数免除 weight_decay。"
+    },
+    {
+      "doc_id": 2,
+      "title": "Transformer 自注意力机制与 LayerNorm 位置选择",
+      "category": "ML/DL",
+      "tags": ["transformer", "attention", "layernorm", "llm"],
+      "content": "# Transformer 核心架构拆解\n\n## 一、缩放点积注意力（Scaled Dot-Product Attention）\n\n给定查询矩阵 $Q$、键矩阵 $K$ 和值矩阵 $V$，注意力权重通过查询与键的点积除以缩放因子 $\\sqrt{d_k}$ 后再经 Softmax 归一化得到。\n\n$$\n\\mathrm{Attention}(Q, K, V) = \\mathrm{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V\n$$\n\n除以 $\\sqrt{d_k}$ 的目的在于防止特征维度 $d_k$ 较大时点积方差线性放大，导致 Softmax 进入梯度极小的饱和区。多头注意力（Multi-Head Attention）将隐层投影至 $h$ 个独立子空间并行计算，随后拼接并通过输出线性层融合。\n\n## 二、Post-LN 与 Pre-LN 的梯度稳定性对比\n\n原始论文采用 Post-LN 结构，即残差相加后再做层归一化。这种设计在深层网络中容易导致靠近输入端的残差路径梯度消失或发散，通常强依赖精细的 Warmup 策略。\n\n现代大模型普遍采用 Pre-LN（先做 RMSNorm 或 LayerNorm，再进入子层与残差相加），保证恒等映射路径无阻畅通，使深层堆叠训练更加平稳。位置编码方面，RoPE（旋转位置编码）通过复数平面旋转将相对位置信息注入 $Q$ 和 $K$ 的内积中，具备良好的长度外推潜力。"
+    },
+    {
+      "doc_id": 3,
+      "title": "PKM 混合检索架构：ChromaDB 向量与 BM25 RRF 融合",
+      "category": "ML/DL",
+      "tags": ["rag", "bm25", "rrf", "chromadb"],
+      "content": "# 混合检索（Hybrid Retrieval）工程设计\n\n## 一、双路召回的互补特性\n\n单一向量检索在处理自然语言同义表述时泛化能力优秀，但面对罕见报错码、专有函数名、配置常量等精确符号时，密集向量容易被上下文语义平滑稀释。相反，Okapi BM25 基于词频 TF 与逆文档频率 IDF 统计，对精确关键词命中极度敏感，却难以跨越同义词鸿沟。\n\n## 二、倒数排名融合（Reciprocal Rank Fusion）\n\nPKM 系统在 ChromaDB（集合配置 `hnsw:space: cosine`）与纯 Python 内存 BM25 索引上执行双路召回，并通过无超参数敏感性的 RRF 算法合并排名：\n\n$$\n\\mathrm{RRF}(d) = \\sum_{r \\in R} \\frac{1}{k + \\mathrm{rank}_r(d)}, \\quad k = 60\n$$\n\n其中常数 $k = 60$ 用于平滑头部排名差距，避免单一检索器 rank=1 的极端绝对优势淹没双路共同命中的稳定候选。为确保单用户知识库隔离，向量查询必须在 `where` 子句中强制注入 `owner_id` 过滤条件，且分块切分与 BM25 索引共享相同的 `(note_id, chunk_index)` 坐标。"
+    },
+    {
+      "doc_id": 4,
+      "title": "Django REST Framework 多租户隔离与 OwnerScopedViewSet",
+      "category": "Django/DRF",
+      "tags": ["django", "drf", "security", "viewset"],
+      "content": "# DRF 数据隔离与权限边界\n\n## 一、水平越权防护：OwnerScopedViewSet\n\n在多用户个人知识管理系统中，防止水平越权（IDOR）的首要准则是在查询集层面彻底锁定数据边界。所有笔记、分类、标签与附件接口均继承统一的 `OwnerScopedViewSet` 基类，在 `get_queryset()` 中强制附加 `owner=self.request.user` 过滤。\n\n```python\nclass OwnerScopedViewSet(viewsets.ModelViewSet):\n    permission_classes = [permissions.IsAuthenticated]\n\n    def get_queryset(self):\n        return super().get_queryset().filter(owner=self.request.user)\n\n    def perform_create(self, serializer):\n        serializer.save(owner=self.request.user)\n```\n\n## 二、嵌套外键归属校验（Serializer Validation）\n\n仅靠 `get_queryset()` 无法阻止用户在创建或更新笔记时传入他人名下的 `category_id` 或 `tag_ids`。必须在序列化器 `validate_category()` 与 `validate_tags()` 中显式校验关联对象是否同属于当前请求用户，若发现跨用户引用应立即抛出 `ValidationError`，返回 HTTP 400 或 403，绝不允许静默绑定外部资源。"
+    },
+    {
+      "doc_id": 5,
+      "title": "Django ORM 性能调优：N+1 查询消除与锁机制",
+      "category": "Django/DRF",
+      "tags": ["django", "orm", "performance", "database"],
+      "content": "# Django ORM 查询优化实践\n\n## 一、select_related 与 prefetch_related\n\n当列表接口遍历大量 `Note` 对象并访问外键 `owner`、`category` 或多对多 `tags` 时，懒加载机制会触发经典的 N+1 SQL 查询雪崩。\n\n- 对于 `ForeignKey` 与 `OneToOneField` 多对一关联，使用 `select_related('owner', 'category')` 通过 SQL `INNER/LEFT JOIN` 一次取回关联行；\n- 对于 `ManyToManyField` 或反向一对多关联，使用 `prefetch_related('tags')` 执行两条独立查询并在 Python 内存中完成主键映射拼接。\n\n在 Django Admin 中同样应配置 `list_select_related = ('owner', 'category')`，防止后台列表页翻页时产生数百条重复查询。\n\n## 二、悲观锁与并发扣减安全\n\n在并发更新配额或任务状态时，可使用 `transaction.atomic()` 配合 `select_for_update()` 对目标行加排他锁。若任务队列需要避免多 Worker 争抢同一行阻塞，可附加 `skip_locked=True` 参数跳过已被其他事务锁定的记录，或结合 `F()` 表达式完成原子自增更新。"
+    },
+    {
+      "doc_id": 6,
+      "title": "Django 信号陷阱与事务提交后异步回调 on_commit",
+      "category": "Django/DRF",
+      "tags": ["django", "signals", "transaction", "async"],
+      "content": "# Django 信号（Signals）与事务一致性\n\n## 一、post_save 信号内的脏读竞态\n\n许多开发者习惯在 `post_save` 信号接收器中直接投递异步线程或 Celery 任务去重建向量索引。然而当业务逻辑包裹在 `@transaction.atomic` 事务块中时，`post_save` 触发瞬间数据库事务尚未提交，工作线程按 `note_id` 查询数据库往往会遭遇 `DoesNotExist` 或读取到旧版本正文。\n\n## 二、使用 transaction.on_commit 保障可见性\n\n正确做法是将后台索引或自动打标任务注册到 `transaction.on_commit(lambda: enqueue_job(instance.id))`。只有当外层事务真正提交成功后，回调函数才会被执行；若事务发生回滚，回调将被安全丢弃。\n\n```python\nfrom django.db import transaction\n\ndef schedule_note_index(note_id: int) -> None:\n    transaction.on_commit(lambda: run_index_worker(note_id))\n```\n\n此外，在后台批量操作（例如 Admin 批量更新）使用 `QuerySet.update()` 时不会触发 `post_save` 信号，如涉及派生索引状态同步需显式重置相关字段。"
+    },
+    {
+      "doc_id": 7,
+      "title": "Vue 3 响应式系统原理：Proxy、ref 与 watchEffect",
+      "category": "Vue 3/TS",
+      "tags": ["vue3", "reactivity", "proxy", "frontend"],
+      "content": "# Vue 3 响应式引擎内幕\n\n## 一、Proxy 拦截与依赖收集（Track / Trigger）\n\n相较于 Vue 2 基于 `Object.defineProperty` 递归遍历属性且无法监听数组下标或对象新增键的限制，Vue 3 改用 ES6 `Proxy` 代理整个目标对象。在 `get` 拦截器中调用 `track(target, key)` 记录当前活跃副作用函数（Active Effect），在 `set` 与 `deleteProperty` 拦截器中调用 `trigger(target, key)` 精准通知依赖该键的视图或计算属性重新求值。\n\n## 二、ref、reactive 与副作用清理\n\n`reactive()` 仅适用于引用类型对象，解构其属性会丢失响应性，需借助 `toRefs()` 保持引用连接；`ref()` 则通过外层包装对象 `.value` 的 getter/setter 统一支持基本类型与对象替换，在模板中会自动解包。\n\n`watchEffect` 会在初始化时立即执行一次并自动追踪函数体内同步读取的响应式源。若内部发起异步请求，应通过 `onCleanup` 回调在下次重新执行或组件卸载前取消未完成的 `AbortController`，避免竞态响应覆盖最新状态。"
+    },
+    {
+      "doc_id": 8,
+      "title": "TypeScript 高级类型体操：工具类型与自定义类型守卫",
+      "category": "Vue 3/TS",
+      "tags": ["typescript", "generics", "type-guard", "frontend"],
+      "content": "# TypeScript 类型系统工程实践\n\n## 一、常用内置工具类型（Utility Types）\n\n在封装 REST API 请求与表单状态时，合理组合内置泛型工具类型可以显著减少重复接口定义：\n\n- `Partial<T>` 将接口所有属性转为可选，常用于 `PATCH` 局部更新负载；\n- `Pick<T, K>` 与 `Omit<T, K>` 分别用于从基础实体中精确挑选或安全剔除特定字段（如剔除只读 `id`、`created_at`）；\n- `Record<K, V>` 用于构造强类型字典映射，配合联合字面量键实现编译期穷举检查。\n\n## 二、收窄联合类型：is 类型谓词与 never 穷举\n\n当接口返回可辨识联合类型（Discriminated Union）或未知异常 `unknown` 时，可编写自定义类型守卫（Type Guard）：\n\n```typescript\ninterface ApiErrorPayload {\n  detail: string;\n  code: string;\n}\n\nexport function isApiError(val: unknown): val is ApiErrorPayload {\n  return (\n    typeof val === 'object' &&\n    val !== null &&\n    'detail' in val &&\n    typeof (val as Record<string, unknown>).detail === 'string'\n  );\n}\n```\n\n在 `switch` 分支末尾使用 `const _exhaustive: never = state` 可确保新增枚举成员时编译器立即报错提示补全处理逻辑。"
+    },
+    {
+      "doc_id": 9,
+      "title": "前端消费 SSE 流式接口：fetch ReadableStream 增量解析",
+      "category": "Vue 3/TS",
+      "tags": ["sse", "fetch", "streaming", "vue3"],
+      "content": "# 基于 Fetch API 的 POST SSE 流式客户端\n\n## 一、为什么不用原生 EventSource\n\n浏览器原生 `EventSource` 仅支持 `GET` 请求，且无法自定义 `Authorization: Bearer <token>` 请求头与 JSON 请求体（如多轮对话历史 `history` 和检索作用域 `scope`）。因此现代前端普遍采用 `fetch()` 配合 `response.body.getReader()` 手动解码流。\n\n## 二、处理 TCP 分包与不完整帧缓冲\n\n网络传输中单个 `Uint8Array` chunk 可能包含半条事件行，或一次携带多个事件块。必须维护跨块的文本缓冲区 `buffer`，并搭配 `TextDecoder('utf-8')`（传入 `{ stream: true }` 防止多字节中文字符在边界被截断乱码）。\n\n```typescript\nconst decoder = new TextDecoder('utf-8');\nlet buffer = '';\nwhile (true) {\n  const { value, done } = await reader.read();\n  if (done) break;\n  buffer += decoder.decode(value, { stream: true }).replace(/\\r\\n/g, '\\n');\n  const frames = buffer.split('\\n\\n');\n  buffer = frames.pop() ?? '';\n  for (const frame of frames) {\n    handleSseFrame(frame);\n  }\n}\n```\n\n若用户点击停止生成或切换会话，应立即调用 `abortController.abort()` 释放底层连接并停止前端渲染循环。"
+    },
+    {
+      "doc_id": 10,
+      "title": "图论最短路算法：Dijkstra 堆优化与负权边局限",
+      "category": "算法与数据结构",
+      "tags": ["algorithm", "graph", "dijkstra", "heap"],
+      "content": "# 单源最短路径算法详解\n\n## 一、Dijkstra 贪心思想与懒删除堆优化\n\nDijkstra 算法用于求解非负权有向图或无向图的单源最短路径。算法维护已知最短距离集合与小根堆（Priority Queue）：每次从堆顶弹出当前距离起点最近的未定型节点 $u$，遍历其邻边 $(u, v, w)$ 执行松弛操作（Relaxation）：若 `dist[u] + w < dist[v]`，则更新 `dist[v]` 并将 `(dist[v], v)` 压入堆中。\n\n使用二叉堆实现时，由于堆中可能存在同一个节点的多个过期距离副本，弹出时需判断 `if d > dist[u]: continue`（懒删除策略），整体时间复杂度为 $O((V + E) \\log V)$。\n\n## 二、负权边与 Bellman-Ford / SPFA\n\nDijkstra 成立的核心前提是路径总权值随边数单调不减。一旦图中存在负权边，已弹出堆定型的节点仍可能经由后续负权边被进一步缩短，此时贪心选择失效，必须改用支持负权环检测的 Bellman-Ford 算法（复杂度 $O(VE)$）或队列优化版本。"
+    },
+    {
+      "doc_id": 11,
+      "title": "动态规划精要：0-1 背包、完全背包与滚动数组优化",
+      "category": "算法与数据结构",
+      "tags": ["algorithm", "dp", "knapsack", "optimization"],
+      "content": "# 背包问题状态转移与空间压缩\n\n## 一、0-1 背包与逆序遍历\n\n给定容量为 $W$ 的背包与 $N$ 件物品（每件重量 $w_i$、价值 $v_i$ 且至多选取一次），二维状态 `dp[i][j]` 表示前 $i$ 件物品在容量上限 $j$ 下的最大价值。将二维数组压缩为一维滚动数组 `dp[j]` 时，内层容量循环**必须从 $W$ 逆序递减至 $w_i$**：\n\n```python\nfor weight, value in items:\n    for cap in range(capacity, weight - 1, -1):\n        dp[cap] = max(dp[cap], dp[cap - weight] + value)\n```\n\n逆序遍历保证了计算 `dp[cap]` 时用到的 `dp[cap - weight]` 仍然来自上一轮（未放入当前物品）的状态，避免同一件物品被重复累加。\n\n## 二、完全背包的正序转移\n\n若每件物品可无限次重复选取（完全背包），只需将内层循环改为从 $w_i$ 正序递增至 $W$，使同一轮已更新的较小容量状态可以被当前物品再次累加利用。若求方案数而非最值，则转移方程由 `max` 替换为 `+=`。"
+    },
+    {
+      "doc_id": 12,
+      "title": "存储引擎索引结构对比：红黑树、AVL 与 B+ 树",
+      "category": "算法与数据结构",
+      "tags": ["b-plus-tree", "rb-tree", "index", "database"],
+      "content": "# 内存平衡树与磁盘索引结构\n\n## 一、AVL 树与红黑树的取舍\n\nAVL 树要求任意节点左右子树高度差不超过 1，查询路径极短，但插入或删除后往往需要频繁旋转恢复严格平衡。红黑树通过节点着色与五条弱平衡规则，保证最长路径不超过最短路径的两倍，以略微放宽树高为代价将插入删除的旋转次数控制在常数级（至多 2~3 次），因此在内存有序映射（如 C++ `std::map`、Linux 内核调度红黑树）中应用更广。\n\n## 二、为什么数据库索引选用 B+ 树而非红黑树\n\n磁盘或 SSD 随机 I/O 延迟远高于内存访问。二叉树每个节点仅存一个键，百万级数据树高可达 20 层，意味着至多 20 次磁盘页读取。B+ 树将单个节点设计为对齐操作系统页大小（如 InnoDB 默认 16KB）的多路平衡树，单页可容纳上千个索引键与子页指针，千万级记录树高仅 3~4 层。\n\n此外，B+ 树仅在叶子节点保存完整记录或主键引用，且叶子节点之间通过双向链表顺序串联，极度契合范围查询（`BETWEEN`、`ORDER BY`）与全表扫描。"
+    },
+    {
+      "doc_id": 13,
+      "title": "线性代数核心：实对称矩阵特征分解与奇异值分解 SVD",
+      "category": "数学/LaTeX",
+      "tags": ["linear-algebra", "svd", "eigenvalue", "math"],
+      "content": "# 矩阵分解理论与应用\n\n## 一、特征值分解（EVD）与谱定理\n\n对于任意 $n \\times n$ 实对称矩阵 $A = A^T$，谱定理保证其必然存在 $n$ 个实特征值，且不同特征值对应的特征向量彼此正交，可正交对角化为 $A = Q \\Lambda Q^T$，其中 $Q$ 为正交矩阵（$Q^T Q = I$），$\\Lambda$ 为特征值对角矩阵。主成分分析（PCA）正是对协方差矩阵执行特征分解，选取最大特征值对应的特征向量作为数据方差最大的投影主轴。\n\n## 二、奇异值分解（SVD）的普适性\n\n普通矩形矩阵 $M \\in \\mathbb{R}^{m \\times n}$ 并不存在特征分解，但始终存在奇异值分解：\n\n$$\nM = U \\Sigma V^T\n$$\n\n其中 $U \\in \\mathbb{R}^{m \\times m}$ 与 $V \\in \\mathbb{R}^{n \\times n}$ 均为正交矩阵，分别由左奇异向量和右奇异向量构成；$\\Sigma$ 为非负对角矩阵，对角元奇异值 $\\sigma_i$ 按降序排列，等于 $M^T M$ 非负特征值的平方根。截断前 $r$ 个奇异值构成的 $U_r \\Sigma_r V_r^T$ 是矩阵 $M$ 在 Frobenius 范数下的最优低秩逼近（Eckart-Young 定理），广泛用于降噪、推荐系统隐语义模型与 LoRA 低秩参数微调。"
+    },
+    {
+      "doc_id": 14,
+      "title": "贝叶斯推断：MLE、MAP 估计与正则化的等价关系",
+      "category": "数学/LaTeX",
+      "tags": ["bayesian", "mle", "map", "statistics"],
+      "content": "# 频率派与贝叶斯派参数估计\n\n## 一、最大似然估计（MLE）\n\n给定独立同分布样本集 $D = \\{x_1, \\dots, x_n\\}$，最大似然估计将待求参数 $\\theta$ 视为固定未知常数，通过最大化对数似然函数寻找最能解释观测数据的参数：\n\n$$\n\\hat{\\theta}_{\\text{MLE}} = \\arg\\max_\\theta \\sum_{i=1}^n \\log P(x_i \\mid \\theta)\n$$\n\n当样本量有限时，MLE 容易对噪声过拟合（例如抛硬币 3 次全正面得出正面概率为 1.0）。\n\n## 二、最大后验估计（MAP）与正则化等价\n\n贝叶斯学派为参数引入先验分布 $P(\\theta)$，由贝叶斯公式最大化后验概率：\n\n$$\n\\hat{\\theta}_{\\text{MAP}} = \\arg\\max_\\theta \\left[ \\sum_{i=1}^n \\log P(x_i \\mid \\theta) + \\log P(\\theta) \\right]\n$$\n\n在线性回归中，若对权重 $w$ 假设零均值高斯先验 $w \\sim \\mathcal{N}(0, \\tau^2 I)$，负对数先验项恰好对应 L2 岭回归正则项 $\\lambda \\|w\\|_2^2$；若假设拉普拉斯先验，则等价于诱发稀疏性的 L1 Lasso 正则化。"
+    },
+    {
+      "doc_id": 15,
+      "title": "多变量微积分与反向传播：雅可比矩阵与链式法则",
+      "category": "数学/LaTeX",
+      "tags": ["calculus", "backprop", "jacobian", "math"],
+      "content": "# 向量微积分与自动微分基础\n\n## 一、多元复合函数链式法则\n\n设标量损失函数 $L = f(y)$，中间层激活输出为向量 $y = g(x) \\in \\mathbb{R}^m$，输入为 $x \\in \\mathbb{R}^n$。根据多元微积分链式法则，损失函数对输入向量的梯度可通过雅可比矩阵（Jacobian）与上游梯度的矩阵向量积表示：\n\n$$\n\\frac{\\partial L}{\\partial x} = \\left(\\frac{\\partial y}{\\partial x}\\right)^T \\frac{\\partial L}{\\partial y} = J_{y}(x)^T \\nabla_y L\n$$\n\n## 二、反向模式自动微分（Reverse-Mode AD）\n\n对于参数数量远大于输出维度（标量损失维度为 1）的神经网络，反向模式自动微分（即反向传播 Backpropagation）从输出标量出发逐层回传向量-雅可比积（VJP），仅需一次前向传播与一次反向传播即可同时求得百万级参数的梯度，远优于需要按参数维数逐一计算的前向模式自动微分。\n\n在具体实现中，并不显式构造庞大的稠密雅可比矩阵，而是为每个算子编写局部 VJP 规则（如矩阵乘法 $Y = XW$ 对 $W$ 的梯度为 $X^T \\nabla_Y L$），并在前向计算图上缓存必要中间激活张量。"
+    },
+    {
+      "doc_id": 16,
+      "title": "Docker 多阶段构建、健康检查与容器日志排障",
+      "category": "Docker/Linux运维",
+      "tags": ["docker", "compose", "healthcheck", "linux"],
+      "content": "# Docker 容器化构建与编排实战\n\n## 一、Multi-Stage Build 缩减镜像体积\n\n构建前端 Vue 3 或需要编译 C 扩展的后端镜像时，若将 Node.js 编译工具链或 `gcc` 留在最终镜像会导致镜像臃肿且扩大攻击面。使用多阶段构建（Multi-Stage Build）：第一阶段基于 `node:24-alpine` 执行 `npm ci && npm run build` 产出静态 `dist/`；第二阶段切换至轻量 `nginx:1.27-alpine`，仅 `COPY --from=builder /app/dist /usr/share/nginx/html`，可将前端运行镜像压缩至 50MB 以内。\n\n## 二、Compose Healthcheck 与 OOMKilled (Exit 137) 排查\n\n在 `docker-compose.yml` 中，`depends_on` 默认仅等待容器进程启动而非内部服务就绪。对于 MySQL 等有初始化耗时的数据源，需配置 `healthcheck` 并结合 `condition: service_healthy` 控制依赖启动顺序。\n\n当容器突发退出且 `docker inspect` 显示 `OOMKilled: true`、退出码为 `137`（128 + SIGKILL 9）时，说明进程内存峰值突破了 cgroup 限制。排查方向包括降低 Gunicorn `--workers` 数量、检查大模型或 OCR 运行时内存驻留，以及合理调整 `mem_limit`。"
+    },
+    {
+      "doc_id": 17,
+      "title": "Nginx 反向代理调优：SSE 流式输出防缓冲与媒体文件托管",
+      "category": "Docker/Linux运维",
+      "tags": ["nginx", "sse", "reverse-proxy", "deployment"],
+      "content": "# Nginx 生产环境反代核心配置\n\n## 一、关闭 SSE 响应缓冲避免流式卡顿\n\nNginx 默认启用 `proxy_buffering on`，会把上游应用服务器吐出的小块数据先攒满缓冲区（如 4KB/8KB）再下发客户端。对于基于 Server-Sent Events（SSE）的逐字流式问答接口 `/api/ai/ask/`，缓冲会导致前端长时间无响应而后整段突然弹出。\n\n必须为流式路由配置独立精确的 `location` 块：\n\n```nginx\nlocation /api/ai/ask/ {\n    proxy_pass http://backend:8000;\n    proxy_http_version 1.1;\n    proxy_set_header Connection \"\";\n    proxy_buffering off;\n    proxy_cache off;\n    chunked_transfer_encoding on;\n    proxy_read_timeout 300s;\n}\n```\n\n## 二、请求体大小与媒体共享卷\n\nDjango 生产模式（`DEBUG=False`）不再自动托管用户上传的 `MEDIA_URL` 文件。需通过共享 Docker Volume 将后端 `/app/media` 挂载到 Nginx 的 `/var/www/media`，在 Nginx 中使用 `alias /var/www/media/;` 直出图片与附件。同时全局设置 `client_max_body_size 20M;` 防止上传大附件或高精度 OCR 原图时触发 HTTP 413 Request Entity Too Large。"
+    },
+    {
+      "doc_id": 18,
+      "title": "MySQL InnoDB MVCC 与 SQLite WAL 并发锁排查",
+      "category": "SQLite/MySQL",
+      "tags": ["mysql", "sqlite", "mvcc", "wal"],
+      "content": "# 关系型数据库并发与事务机制\n\n## 一、MySQL InnoDB 隔离级别与 MVCC 快照读\n\nInnoDB 默认事务隔离级别为 `REPEATABLE READ`（可重复读）。为兼顾并发吞吐与一致性，InnoDB 采用多版本并发控制（MVCC）：每行记录隐藏 `DB_TRX_ID` 事务号与 `DB_ROLL_PTR` 回滚指针，通过 ReadView 判断 undo log 版本链中哪些历史版本对当前事务可见，实现快照读无需加锁即可避免脏读与不可重复读，并结合间隙锁（Gap Lock / Next-Key Lock）在当前读下防止幻读。\n\n## 二、SQLite WAL 模式与 SQLITE_BUSY 缓解\n\nSQLite 默认采用回滚日志（Rollback Journal）模式，写操作期间会阻塞全部读连接，在高并发多线程下极易抛出 `OperationalError: database is locked`（底层错误码 `SQLITE_BUSY`）。\n\n开启预写式日志 `PRAGMA journal_mode=WAL;` 后，写入追加至 `-wal` 文件，读连接仍可并发读取旧快照而不被阻塞；配合设置 `PRAGMA busy_timeout=5000;`（或在 Django `OPTIONS: {\"timeout\": 20}`）可显著减少瞬时写锁冲突。"
+    }
+  ],
+  "queries": [
+    {
+      "id": "Q01",
+      "category": "exact_keyword",
+      "query": "proxy_buffering off chunked_transfer_encoding on",
+      "relevant_doc_ids": [17]
+    },
+    {
+      "id": "Q02",
+      "category": "exact_keyword",
+      "query": "SQLITE_BUSY journal_mode=WAL busy_timeout=5000",
+      "relevant_doc_ids": [18]
+    },
+    {
+      "id": "Q03",
+      "category": "exact_keyword",
+      "query": "select_for_update skip_locked=True",
+      "relevant_doc_ids": [5]
+    },
+    {
+      "id": "Q04",
+      "category": "exact_keyword",
+      "query": "OwnerScopedViewSet validate_category validate_tags",
+      "relevant_doc_ids": [4]
+    },
+    {
+      "id": "Q05",
+      "category": "exact_keyword",
+      "query": "OOMKilled Exit 137 mem_limit",
+      "relevant_doc_ids": [16]
+    },
+    {
+      "id": "Q06",
+      "category": "exact_keyword",
+      "query": "Partial<T> Pick<T, K> Omit<T, K> isApiError",
+      "relevant_doc_ids": [8]
+    },
+    {
+      "id": "Q07",
+      "category": "exact_keyword",
+      "query": "torch.optim.AdamW betas=(0.9, 0.999) weight_decay",
+      "relevant_doc_ids": [1]
+    },
+    {
+      "id": "Q08",
+      "category": "semantic_paraphrase",
+      "query": "深度网络训练时把正则惩罚并入目标代价里，为什么按梯度方差缩放学习率会削弱约束效果",
+      "relevant_doc_ids": [1]
+    },
+    {
+      "id": "Q09",
+      "category": "semantic_paraphrase",
+      "query": "关系库高并发读取数据时，怎样不加排他锁也不看到他人尚未落盘的中间修改结果",
+      "relevant_doc_ids": [18]
+    },
+    {
+      "id": "Q10",
+      "category": "semantic_paraphrase",
+      "query": "外存介质做区间检索时，为啥偏爱单节点扇出极大且层深很浅的宽矮树形结构",
+      "relevant_doc_ids": [12]
+    },
+    {
+      "id": "Q11",
+      "category": "semantic_paraphrase",
+      "query": "行数和列数不同的长方形数据表怎么拆成两组相互垂直的基向量来实现维度精简",
+      "relevant_doc_ids": [13]
+    },
+    {
+      "id": "Q12",
+      "category": "semantic_paraphrase",
+      "query": "从统计信念假设视角看，给参数施加正态或双指数偏好为啥能防止模型死记硬背训练杂音",
+      "relevant_doc_ids": [14]
+    },
+    {
+      "id": "Q13",
+      "category": "semantic_paraphrase",
+      "query": "做不可重复挑选的组合最优化求解时，压缩内存写成单行列表为啥要从上限往回倒推",
+      "relevant_doc_ids": [11]
+    },
+    {
+      "id": "Q14",
+      "category": "semantic_paraphrase",
+      "query": "浏览器端需要带上鉴权凭据发送 JSON 主体去实时订阅服务端增量吐字时，原生单向通道受限该怎么破",
+      "relevant_doc_ids": [9]
+    },
+    {
+      "id": "Q15",
+      "category": "cross_concept",
+      "query": "生产环境如何打通服务端 AI 流式推送，从反代关闭缓冲区到前端 ReadableStream 逐字渲染不卡顿",
+      "relevant_doc_ids": [9, 17]
+    },
+    {
+      "id": "Q16",
+      "category": "cross_concept",
+      "query": "多租户知识库中如何通过 OwnerScopedViewSet 校验外键防越权，并在 ChromaDB 按 owner_id 强制隔离",
+      "relevant_doc_ids": [3, 4]
+    },
+    {
+      "id": "Q17",
+      "category": "cross_concept",
+      "query": "深层网络为何改用 Pre-LN 保持恒等映射畅通，并结合反向模式自动微分 VJP 回传梯度",
+      "relevant_doc_ids": [2, 15]
+    },
+    {
+      "id": "Q18",
+      "category": "cross_concept",
+      "query": "混合检索中如何用 RRF k=60 融合双路召回，并在事务提交后借助 on_commit 安全触发异步索引",
+      "relevant_doc_ids": [3, 6]
+    },
+    {
+      "id": "Q19",
+      "category": "cross_concept",
+      "query": "Django 列表接口与后台管理中怎样用预加载消除外键 N+1 查询并阻止跨用户绑定分类标签",
+      "relevant_doc_ids": [4, 5]
+    },
+    {
+      "id": "Q20",
+      "category": "cross_concept",
+      "query": "Vue 3 响应式副作用如何借助 onCleanup 取消竞态异步请求，并用 TypeScript 类型谓词收窄异常",
+      "relevant_doc_ids": [7, 8]
+    },
+    {
+      "id": "Q21",
+      "category": "cross_concept",
+      "query": "容器编排如何用 healthcheck 等待 MySQL 就绪，以及数据库如何依靠 MVCC 与 WAL 应对并发锁冲突",
+      "relevant_doc_ids": [16, 18]
+    }
+  ]
+}

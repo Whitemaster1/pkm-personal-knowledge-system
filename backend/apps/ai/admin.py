@@ -15,6 +15,7 @@ class AIQueryLogAdmin(admin.ModelAdmin):
         "question_preview",
         "model_name",
         "feedback",
+        "citation_count",
         "retrieval_ms",
         "latency_ms",
         "created_at",
@@ -31,6 +32,10 @@ class AIQueryLogAdmin(admin.ModelAdmin):
         text = (obj.question or "").strip()
         return text if len(text) <= 40 else f"{text[:40]}..."
 
+    @admin.display(description="引用数")
+    def citation_count(self, obj: AIQueryLog) -> int:
+        return len(obj.citations or [])
+
 
 @admin.register(NoteOCRRecord)
 class NoteOCRRecordAdmin(admin.ModelAdmin):
@@ -42,7 +47,7 @@ class NoteOCRRecordAdmin(admin.ModelAdmin):
         "note",
         "attachment",
         "engine",
-        "confidence",
+        "confidence_percent",
         "upgraded_to_vision",
         "upgrade_reason",
         "created_at",
@@ -53,3 +58,9 @@ class NoteOCRRecordAdmin(admin.ModelAdmin):
     raw_id_fields = ("owner", "note", "attachment")
     readonly_fields = ("created_at", "updated_at")
     ordering = ("-created_at", "-id")
+
+    @admin.display(description="置信度", ordering="confidence")
+    def confidence_percent(self, obj: NoteOCRRecord) -> str:
+        val = float(obj.confidence or 0.0)
+        pct = val * 100.0 if val <= 1.0 else val
+        return f"{pct:.1f}%"

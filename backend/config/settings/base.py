@@ -142,6 +142,100 @@ AI_REQUEST_TIMEOUT = env.int("AI_REQUEST_TIMEOUT", default=60)
 # 附件限制
 MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024  # 10 MB
 
-# SimpleUI 基础设置
+# SimpleUI 基础与中文菜单设置
 SIMPLEUI_HOME_INFO = False
 SIMPLEUI_ANALYSIS = False
+SIMPLEUI_HOME_QUICK = True
+SIMPLEUI_HOME_ACTION = True
+SIMPLEUI_DEFAULT_THEME = "admin.lte.css"
+SIMPLEUI_CONFIG = {
+    "system_keep": False,
+    "menu_display": ["用户与权限", "笔记与知识库", "AI 与识图引擎", "分享与附件"],
+    "dynamic": False,
+    "menus": [
+        {
+            "name": "用户与权限",
+            "icon": "fas fa-users-cog",
+            "models": [
+                {
+                    "name": "用户账号",
+                    "icon": "fas fa-user",
+                    "url": "/admin/auth/user/",
+                },
+                {
+                    "name": "权限分组",
+                    "icon": "fas fa-user-shield",
+                    "url": "/admin/auth/group/",
+                },
+                {
+                    "name": "用户资料",
+                    "icon": "fas fa-id-card",
+                    "url": "/admin/accounts/userprofile/",
+                },
+            ],
+        },
+        {
+            "name": "笔记与知识库",
+            "icon": "fas fa-book-open",
+            "models": [
+                {
+                    "name": "笔记管理",
+                    "icon": "fas fa-file-alt",
+                    "url": "/admin/notes/note/",
+                },
+                {
+                    "name": "笔记分类",
+                    "icon": "fas fa-folder-open",
+                    "url": "/admin/notes/category/",
+                },
+                {
+                    "name": "笔记标签",
+                    "icon": "fas fa-tags",
+                    "url": "/admin/notes/tag/",
+                },
+                {
+                    "name": "双链关系",
+                    "icon": "fas fa-project-diagram",
+                    "url": "/admin/notes/notelink/",
+                },
+                {
+                    "name": "历史版本",
+                    "icon": "fas fa-history",
+                    "url": "/admin/notes/noteversion/",
+                },
+            ],
+        },
+        {
+            "name": "AI 与识图引擎",
+            "icon": "fas fa-robot",
+            "models": [
+                {
+                    "name": "AI 问答日志",
+                    "icon": "fas fa-comments",
+                    "url": "/admin/ai/aiquerylog/",
+                },
+                {
+                    "name": "OCR 识别记录",
+                    "icon": "fas fa-camera",
+                    "url": "/admin/ai/noteocrrecord/",
+                },
+            ],
+        },
+        {
+            "name": "分享与附件",
+            "icon": "fas fa-share-alt",
+            "models": [
+                {
+                    "name": "公开分享",
+                    "icon": "fas fa-link",
+                    "url": "/admin/sharing/noteshare/",
+                },
+                {
+                    "name": "附件文件",
+                    "icon": "fas fa-paperclip",
+                    "url": "/admin/attachments/attachment/",
+                },
+            ],
+        },
+    ],
+}
