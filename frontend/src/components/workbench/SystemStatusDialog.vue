@@ -17,7 +17,7 @@ const appStore = useAppStore();
   <el-dialog
     :model-value="visible"
     title="系统运行状态（/api/health/）"
-    width="min(560px, 92vw)"
+    width="min(560px, calc(100vw - 24px))"
     @update:model-value="$emit('update:visible', $event)"
   >
     <el-alert
@@ -33,14 +33,17 @@ const appStore = useAppStore();
     <div v-else class="status-grid">
       <div class="metric-card">
         <span class="metric-label">服务状态</span>
-        <el-tag :type="appStore.health.status === 'ok' ? 'success' : 'warning'">
+        <el-tag
+          :type="appStore.health.status === 'ok' ? 'success' : 'warning'"
+          class="metric-tag-mono"
+        >
           {{ appStore.health.status }} (v{{ appStore.health.version }})
         </el-tag>
       </div>
 
       <div class="metric-card">
         <span class="metric-label">数据库引擎</span>
-        <el-tag type="info">{{ appStore.health.database }}</el-tag>
+        <el-tag type="info" class="metric-tag-mono">{{ appStore.health.database }}</el-tag>
       </div>
 
       <div class="metric-card">
@@ -92,19 +95,39 @@ const appStore = useAppStore();
 }
 
 .metric-card {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
   padding: 12px 14px;
-  border-radius: 8px;
-  background-color: #f9fafb;
-  border: 1px solid #e5e7eb;
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
 }
 
 .metric-label {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--pkm-ink-secondary);
+}
+
+.metric-tag-mono {
+  font-family: var(--pkm-font-mono);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.4;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.metric-tag-mono :deep(.el-tag__content) {
+  max-width: 100%;
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.4;
 }
 
 .dialog-footer {
@@ -114,7 +137,26 @@ const appStore = useAppStore();
   gap: 8px;
 }
 
+.dialog-footer a.el-button {
+  text-decoration: none;
+}
+
 .dialog-footer :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+@media (max-width: 899px) {
+  .status-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .dialog-footer {
+    justify-content: stretch;
+  }
+
+  .dialog-footer :deep(.el-button) {
+    flex: 1 1 auto;
+  }
 }
 </style>

@@ -23,13 +23,13 @@ const serverError = ref("");
 
 const form = reactive({
   name: "",
-  color: TAG_PRESET_COLORS[0] as string,
+  color: (TAG_PRESET_COLORS[0] ?? "#1E5A6E") as string,
 });
 
 function resetForm() {
   editingTagId.value = null;
   form.name = "";
-  form.color = TAG_PRESET_COLORS[0];
+  form.color = TAG_PRESET_COLORS[0] ?? "#1E5A6E";
   serverError.value = "";
 }
 
@@ -62,7 +62,7 @@ async function handleSubmit() {
     return;
   }
   if (!TAG_COLOR_REGEX.test(normalizedColor)) {
-    serverError.value = "请输入有效的 #RRGGBB 十六进制色值（如 #3B82F6）";
+    serverError.value = "请输入有效的 #RRGGBB 十六进制色值（如 #1E5A6E）";
     return;
   }
 
@@ -126,7 +126,7 @@ async function handleDelete(tag: TagItem) {
   <el-dialog
     :model-value="visible"
     title="标签管理"
-    width="min(560px, 94vw)"
+    width="min(560px, calc(100vw - 24px))"
     @update:model-value="emit('update:visible', $event)"
   >
     <el-alert
@@ -155,7 +155,7 @@ async function handleDelete(tag: TagItem) {
         <el-input
           v-model="form.color"
           maxlength="7"
-          placeholder="#3B82F6"
+          placeholder="#1E5A6E"
           class="color-input"
           @keyup.enter="handleSubmit"
         >
@@ -165,7 +165,7 @@ async function handleDelete(tag: TagItem) {
               :style="{
                 backgroundColor: TAG_COLOR_REGEX.test(form.color.trim())
                   ? form.color.trim()
-                  : '#9ca3af',
+                  : 'var(--pkm-ink-muted)',
               }"
             />
           </template>
@@ -213,7 +213,7 @@ async function handleDelete(tag: TagItem) {
             <span class="tag-dot" :style="{ backgroundColor: tag.color }" />
             <span class="tag-name">{{ tag.name }}</span>
             <span class="tag-color-code">{{ tag.color }}</span>
-            <el-tag size="small" type="info">{{ tag.note_count }} 篇笔记</el-tag>
+            <el-tag size="small" type="info" class="tag-count-pill">{{ tag.note_count }} 篇笔记</el-tag>
           </div>
 
           <div class="tag-actions">
@@ -241,16 +241,16 @@ async function handleDelete(tag: TagItem) {
 
 .tag-form-box {
   padding: 12px;
-  border-radius: 8px;
-  background-color: #f9fafb;
-  border: 1px solid #e5e7eb;
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
   margin-bottom: 16px;
 }
 
 .form-mode-title {
   font-size: 13px;
   font-weight: 600;
-  color: #374151;
+  color: var(--pkm-ink-primary);
   margin-bottom: 10px;
 }
 
@@ -261,6 +261,10 @@ async function handleDelete(tag: TagItem) {
   align-items: center;
 }
 
+.form-row :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
 .name-input {
   flex: 1 1 180px;
 }
@@ -269,12 +273,17 @@ async function handleDelete(tag: TagItem) {
   width: 120px;
 }
 
+.color-input :deep(.el-input__inner) {
+  font-family: var(--pkm-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .color-preview {
   display: inline-block;
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--pkm-border-strong);
 }
 
 .palette-row {
@@ -287,30 +296,31 @@ async function handleDelete(tag: TagItem) {
 
 .palette-label {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--pkm-ink-secondary);
 }
 
 .palette-swatch {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  border: 2px solid #ffffff;
-  box-shadow: 0 0 0 1px #d1d5db;
+  border: 2px solid var(--pkm-bg-elevated);
+  box-shadow: 0 0 0 1px var(--pkm-border-strong);
   cursor: pointer;
-  /* 复用全局 button 弹簧回弹与阴影过渡，避免局部 scoped transition 覆盖弹性曲线 */
+  transition: box-shadow 0.16s ease, border-color 0.16s ease;
 }
 
 .palette-swatch:hover {
-  transform: scale(1.1);
+  box-shadow: 0 0 0 2px var(--pkm-accent-border);
 }
 
 .palette-swatch.is-selected {
-  box-shadow: 0 0 0 2px #2563eb;
+  box-shadow: 0 0 0 2px var(--pkm-accent);
 }
 
 .tag-list-wrap {
   max-height: 300px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .tag-manage-list {
@@ -325,9 +335,9 @@ async function handleDelete(tag: TagItem) {
   justify-content: space-between;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: 8px;
-  border: 1px solid #e5e7eb;
-  background-color: #ffffff;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-paper);
 }
 
 .tag-info {
@@ -348,13 +358,19 @@ async function handleDelete(tag: TagItem) {
 .tag-name {
   font-size: 14px;
   font-weight: 500;
-  color: #111827;
+  color: var(--pkm-ink-primary);
+  word-break: break-word;
 }
 
 .tag-color-code {
   font-size: 12px;
-  color: #6b7280;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--pkm-ink-secondary);
+  font-family: var(--pkm-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tag-count-pill {
+  font-variant-numeric: tabular-nums;
 }
 
 .tag-actions {
@@ -362,5 +378,21 @@ async function handleDelete(tag: TagItem) {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+@media (max-width: 899px) {
+  .name-input {
+    flex: 1 1 100%;
+  }
+
+  .color-input {
+    flex: 1 1 120px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .tag-manage-item {
+    flex-wrap: wrap;
+  }
 }
 </style>

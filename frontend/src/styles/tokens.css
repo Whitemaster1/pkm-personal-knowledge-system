@@ -1,0 +1,149 @@
+/* 青石书房 / Archival Study 全局设计令牌与 Element Plus 主题覆写（纯离线，零 CDN） */
+:root {
+  color-scheme: light;
+
+  /* 1. 书房表面与纸张层级 */
+  --pkm-bg-rail: #EEF1F4;
+  --pkm-bg-list: #F7F8FA;
+  --pkm-bg-paper: #FDFDFC;
+  --pkm-bg-elevated: #FFFFFF;
+  --pkm-bg-inset: #F2F4F7;
+  --pkm-hover-bg: rgba(24, 34, 47, 0.045);
+  --pkm-active-bg: rgba(30, 90, 110, 0.09);
+
+  /* 2. 墨色与文本层级 */
+  --pkm-ink-primary: #18222F;
+  --pkm-ink-regular: #344050;
+  --pkm-ink-secondary: #5A6778;
+  --pkm-ink-muted: #8692A2;
+  --pkm-ink-disabled: #B0BAC5;
+
+  /* 3. 品牌主色与语义色 */
+  --pkm-accent: #1E5A6E;
+  --pkm-accent-hover: #164656;
+  --pkm-accent-active: #123946;
+  --pkm-accent-soft: rgba(30, 90, 110, 0.09);
+  --pkm-accent-border: rgba(30, 90, 110, 0.28);
+  --pkm-accent-ring: rgba(30, 90, 110, 0.24);
+
+  --pkm-amber: #B4691E;
+  --pkm-amber-soft: rgba(180, 105, 30, 0.10);
+  --pkm-success: #237A57;
+  --pkm-success-soft: rgba(35, 122, 87, 0.10);
+  --pkm-danger: #B83B3B;
+  --pkm-danger-soft: rgba(184, 59, 59, 0.10);
+
+  /* 4. 边线与克制阴影 */
+  --pkm-border: rgba(24, 34, 47, 0.09);
+  --pkm-border-strong: rgba(24, 34, 47, 0.16);
+  --pkm-shadow-subtle: 0 1px 2px rgba(24, 34, 47, 0.05);
+  --pkm-shadow-overlay: 0 10px 28px rgba(24, 34, 47, 0.12), 0 2px 6px rgba(24, 34, 47, 0.06);
+
+  /* 5. 三层纯离线字库（零 CDN） */
+  --pkm-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --pkm-font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong",
+    "SimSun", Georgia, Cambria, "Times New Roman", serif;
+  --pkm-font-mono: "Cascadia Code", "JetBrains Mono", Consolas, "SFMono-Regular",
+    Menlo, Monaco, "Liberation Mono", monospace;
+
+  /* 6. 尺度与克制圆角 */
+  --pkm-radius-sm: 4px;
+  --pkm-radius-md: 6px;
+  --pkm-radius-lg: 8px;
+  --pkm-radius-xl: 10px;
+  --pkm-measure: 72ch;
+
+  /* 7. Element Plus 全局变量覆写（彻底消除默认 #409EFF 亮蓝） */
+  --el-font-family: var(--pkm-font-sans);
+  --el-border-radius-base: var(--pkm-radius-md);
+  --el-border-radius-small: var(--pkm-radius-sm);
+  --el-border-radius-round: 20px;
+  --el-border-radius-circle: 100%;
+
+  --el-color-primary: #1E5A6E;
+  --el-color-primary-rgb: 30, 90, 110;
+  --el-color-primary-dark-2: #164656;
+  --el-color-primary-light-3: #628C9A;
+  --el-color-primary-light-5: #8EACB6;
+  --el-color-primary-light-7: #BCCED4;
+  --el-color-primary-light-8: #D2DEE2;
+  --el-color-primary-light-9: #E8EEF0;
+
+  --el-color-success: #237A57;
+  --el-color-success-rgb: 35, 122, 87;
+  --el-color-success-dark-2: #1C6246;
+  --el-color-success-light-3: #65A289;
+  --el-color-success-light-5: #91BCAB;
+  --el-color-success-light-7: #BDD7CD;
+  --el-color-success-light-8: #D3E4DD;
+  --el-color-success-light-9: #E9F2EE;
+
+  --el-color-warning: #B4691E;
+  --el-color-warning-rgb: 180, 105, 30;
+  --el-color-warning-dark-2: #905418;
+  --el-color-warning-light-3: #CA9662;
+  --el-color-warning-light-5: #DAB48E;
+  --el-color-warning-light-7: #E8D2BC;
+  --el-color-warning-light-8: #F0E1D2;
+  --el-color-warning-light-9: #F8F0E8;
+
+  --el-color-danger: #B83B3B;
+  --el-color-danger-rgb: 184, 59, 59;
+  --el-color-danger-dark-2: #932F2F;
+  --el-color-danger-light-3: #CD7676;
+  --el-color-danger-light-5: #DC9D9D;
+  --el-color-danger-light-7: #EAC4C4;
+  --el-color-danger-light-8: #F1D8D8;
+  --el-color-danger-light-9: #F8EBEB;
+
+  --el-color-error: #B83B3B;
+  --el-color-error-rgb: 184, 59, 59;
+  --el-color-error-dark-2: #932F2F;
+  --el-color-error-light-3: #CD7676;
+  --el-color-error-light-5: #DC9D9D;
+  --el-color-error-light-7: #EAC4C4;
+  --el-color-error-light-8: #F1D8D8;
+  --el-color-error-light-9: #F8EBEB;
+
+  --el-color-info: #5A6778;
+  --el-color-info-rgb: 90, 103, 120;
+  --el-color-info-dark-2: #485260;
+  --el-color-info-light-3: #8C95A0;
+  --el-color-info-light-5: #ACB3BC;
+  --el-color-info-light-7: #CED1D6;
+  --el-color-info-light-8: #DEE1E4;
+  --el-color-info-light-9: #EEF0F2;
+
+  --el-text-color-primary: var(--pkm-ink-primary);
+  --el-text-color-regular: var(--pkm-ink-regular);
+  --el-text-color-secondary: var(--pkm-ink-secondary);
+  --el-text-color-placeholder: var(--pkm-ink-muted);
+  --el-text-color-disabled: var(--pkm-ink-disabled);
+
+  --el-bg-color: var(--pkm-bg-paper);
+  --el-bg-color-page: var(--pkm-bg-list);
+  --el-bg-color-overlay: var(--pkm-bg-elevated);
+
+  --el-fill-color: var(--pkm-bg-rail);
+  --el-fill-color-light: var(--pkm-bg-list);
+  --el-fill-color-lighter: #FAFBFC;
+  --el-fill-color-extra-light: var(--pkm-bg-paper);
+  --el-fill-color-dark: #E4E8EE;
+  --el-fill-color-darker: #DCE1E8;
+  --el-fill-color-blank: var(--pkm-bg-paper);
+
+  --el-border-color: #D6DCE3;
+  --el-border-color-light: #E2E6EC;
+  --el-border-color-lighter: #ECEFF3;
+  --el-border-color-extra-light: #F4F6F9;
+  --el-border-color-dark: #C5CDD6;
+  --el-border-color-darker: #B5BFC9;
+  --el-border-color-hover: var(--pkm-ink-muted);
+
+  --el-box-shadow: var(--pkm-shadow-overlay);
+  --el-box-shadow-light: var(--pkm-shadow-subtle);
+  --el-box-shadow-lighter: var(--pkm-shadow-subtle);
+  --el-box-shadow-dark: var(--pkm-shadow-overlay);
+  --el-overlay-color-lighter: rgba(24, 34, 47, 0.36);
+}

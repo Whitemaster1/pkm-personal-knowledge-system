@@ -138,9 +138,9 @@ function formatScore(score: number): string {
 <style scoped>
 .rag-trace-panel {
   margin-top: 10px;
-  border-radius: 12px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #fafaf9;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   overflow: hidden;
 }
 
@@ -153,14 +153,15 @@ function formatScore(score: number): string {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   cursor: pointer;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
   text-align: left;
 }
 
 .rag-trace-header:hover {
-  background-color: rgba(55, 53, 47, 0.04);
+  background-color: var(--pkm-hover-bg);
 }
 
 .rag-trace-header-left {
@@ -173,33 +174,35 @@ function formatScore(score: number): string {
 
 .panel-toggle-icon {
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
 .panel-brand-icon {
   font-size: 13px;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
 .panel-title {
   font-size: 12px;
   font-weight: 600;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .panel-count-badge {
   padding: 1px 8px;
   border-radius: 999px;
-  background-color: rgba(55, 53, 47, 0.07);
+  background-color: var(--pkm-bg-inset);
   font-size: 11px;
-  color: #6b6a65;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-secondary);
+  max-width: 100%;
 }
 
 .panel-streaming-hint {
   font-size: 11px;
-  color: #2563eb;
+  color: var(--pkm-accent);
   flex-shrink: 0;
 }
 
@@ -208,30 +211,38 @@ function formatScore(score: number): string {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 8px 12px 12px;
-  border-top: 1px solid rgba(55, 53, 47, 0.06);
+  border-top: 1px solid var(--pkm-border);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .trace-scope-row {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   padding: 2px 2px 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .trace-scope-text {
+  min-width: 0;
+  max-width: 100%;
   font-size: 11px;
   line-height: 1.5;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .trace-empty-tip {
   padding: 6px 2px;
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   line-height: 1.5;
 }
 
@@ -242,9 +253,9 @@ function formatScore(score: number): string {
 }
 
 .trace-chunk-card {
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #ffffff;
-  border-radius: 10px;
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-elevated);
+  border-radius: var(--pkm-radius-lg);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -264,9 +275,11 @@ function formatScore(score: number): string {
   align-items: center;
   justify-content: center;
   padding: 1px 6px;
-  border-radius: 6px;
-  background-color: rgba(37, 99, 235, 0.1);
-  color: #1d4ed8;
+  border-radius: var(--pkm-radius-md);
+  background-color: var(--pkm-accent-soft);
+  color: var(--pkm-accent);
+  font-family: var(--pkm-font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   font-weight: 600;
   flex-shrink: 0;
@@ -277,11 +290,11 @@ function formatScore(score: number): string {
   background: transparent;
   padding: 2px 4px;
   margin: -2px 0;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-md);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -290,18 +303,18 @@ function formatScore(score: number): string {
 }
 
 .chunk-note-btn:hover {
-  background-color: rgba(37, 99, 235, 0.08);
-  color: #1d4ed8;
+  background-color: var(--pkm-accent-soft);
+  color: var(--pkm-accent);
 }
 
 .chunk-note-icon {
   font-size: 13px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
 .chunk-note-btn:hover .chunk-note-icon {
-  color: #1d4ed8;
+  color: var(--pkm-accent);
 }
 
 .chunk-note-title {
@@ -312,10 +325,10 @@ function formatScore(score: number): string {
 
 .chunk-section-path {
   font-size: 11px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   padding: 1px 7px;
-  border-radius: 6px;
-  background-color: #f4f4f2;
+  border-radius: var(--pkm-radius-md);
+  background-color: var(--pkm-bg-inset);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -335,40 +348,44 @@ function formatScore(score: number): string {
   gap: 2px;
   padding: 2px 8px;
   border-radius: 999px;
-  background-color: rgba(55, 53, 47, 0.05);
+  background-color: var(--pkm-bg-inset);
   font-size: 11px;
-  color: #5f5e58;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-secondary);
 }
 
 .metric-pill strong {
+  font-family: var(--pkm-font-mono);
   font-weight: 600;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
 }
 
 .metric-pill.is-miss {
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
 }
 
 .metric-pill.is-miss strong {
+  font-family: var(--pkm-font-sans);
   font-weight: 500;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .metric-pill.is-rrf {
-  background-color: rgba(16, 185, 129, 0.08);
-  color: #047857;
+  background-color: var(--pkm-success-soft);
+  color: var(--pkm-success);
 }
 
 .metric-pill.is-rrf strong {
-  color: #065f46;
+  color: var(--el-color-success-dark-2);
 }
 
 .chunk-snippet {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #4b5563;
+  color: var(--pkm-ink-regular);
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 </style>

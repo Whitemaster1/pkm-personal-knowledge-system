@@ -476,7 +476,8 @@ async function handleDelete(item: AttachmentItem) {
       <div v-if="total > pageSize" class="drawer-pagination">
         <el-pagination
           background
-          layout="total, prev, pager, next"
+          :layout="isMobile ? 'prev, pager, next' : 'total, prev, pager, next'"
+          :pager-count="isMobile ? 5 : 7"
           size="small"
           :total="total"
           :page-size="pageSize"
@@ -506,30 +507,30 @@ async function handleDelete(item: AttachmentItem) {
 .scope-tabs {
   display: inline-flex;
   padding: 3px;
-  border-radius: 8px;
-  background-color: #f7f7f5;
-  border: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-rail);
+  border: 1px solid var(--pkm-border);
 }
 
 .scope-tab {
   border: none;
   background: transparent;
   padding: 5px 12px;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-md);
   font-size: 13px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   cursor: pointer;
 }
 
 .scope-tab:hover:not(:disabled) {
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .scope-tab.is-active {
-  background-color: #ffffff;
-  color: #37352f;
+  background-color: var(--pkm-bg-elevated);
+  color: var(--pkm-ink-primary);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  box-shadow: var(--pkm-shadow-subtle);
 }
 
 .scope-tab:disabled {
@@ -543,17 +544,17 @@ async function handleDelete(item: AttachmentItem) {
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 14px;
-  border: 1px dashed rgba(55, 53, 47, 0.22);
-  background-color: #fafaf9;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px dashed var(--pkm-border-strong);
+  background-color: var(--pkm-bg-list);
   cursor: pointer;
-  transition: border-color 0.18s ease, background-color 0.18s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 
 .upload-dropzone:hover,
 .upload-dropzone.is-drag-over {
-  border-color: #409eff;
-  background-color: rgba(64, 158, 255, 0.05);
+  border-color: var(--pkm-accent);
+  background-color: var(--pkm-accent-soft);
 }
 
 .upload-dropzone.is-uploading {
@@ -567,7 +568,7 @@ async function handleDelete(item: AttachmentItem) {
 
 .upload-icon {
   font-size: 24px;
-  color: #64748b;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
@@ -581,12 +582,12 @@ async function handleDelete(item: AttachmentItem) {
 .upload-main {
   font-size: 13px;
   font-weight: 500;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .upload-sub {
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   line-height: 1.4;
 }
 
@@ -601,12 +602,12 @@ async function handleDelete(item: AttachmentItem) {
 .attachment-empty {
   padding: 40px 16px;
   text-align: center;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .empty-icon {
   font-size: 32px;
-  color: #c7c5bf;
+  color: var(--pkm-ink-disabled);
   margin-bottom: 8px;
 }
 
@@ -614,7 +615,7 @@ async function handleDelete(item: AttachmentItem) {
   margin: 0 0 4px;
   font-size: 14px;
   font-weight: 500;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .empty-tip {
@@ -636,25 +637,24 @@ async function handleDelete(item: AttachmentItem) {
   align-items: flex-start;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #ffffff;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-elevated);
+  transition: border-color 0.16s ease;
 }
 
 .attachment-card:hover {
-  border-color: rgba(55, 53, 47, 0.16);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  border-color: var(--pkm-border-strong);
 }
 
 .att-preview {
   width: 56px;
   height: 56px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--pkm-radius-lg);
   overflow: hidden;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #f7f7f5;
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -672,18 +672,19 @@ async function handleDelete(item: AttachmentItem) {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
   font-size: 20px;
 }
 
 .att-ext-badge {
+  font-family: var(--pkm-font-mono);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.03em;
-  color: #52524e;
+  color: var(--pkm-ink-regular);
   padding: 3px 6px;
-  border-radius: 5px;
-  background-color: rgba(55, 53, 47, 0.07);
+  border-radius: var(--pkm-radius-sm);
+  background-color: var(--pkm-bg-inset);
 }
 
 .att-main {
@@ -704,7 +705,7 @@ async function handleDelete(item: AttachmentItem) {
 .att-name {
   font-size: 13px;
   font-weight: 500;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -713,8 +714,8 @@ async function handleDelete(item: AttachmentItem) {
 .att-note-badge {
   flex-shrink: 0;
   font-size: 11px;
-  color: #2563eb;
-  background-color: rgba(37, 99, 235, 0.08);
+  color: var(--pkm-accent);
+  background-color: var(--pkm-accent-soft);
   padding: 1px 6px;
   border-radius: 999px;
 }
@@ -722,9 +723,11 @@ async function handleDelete(item: AttachmentItem) {
 .att-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   font-size: 12px;
-  color: #8f8e88;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-muted);
 }
 
 .att-actions {
@@ -741,8 +744,25 @@ async function handleDelete(item: AttachmentItem) {
 .drawer-pagination {
   flex-shrink: 0;
   padding-top: 6px;
-  border-top: 1px solid rgba(55, 53, 47, 0.06);
+  border-top: 1px solid var(--pkm-border);
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+}
+
+@media (max-width: 899px) {
+  .drawer-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .drawer-pagination {
+    justify-content: center;
+  }
+
+  .drawer-pagination :deep(.el-pagination) {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
 }
 </style>

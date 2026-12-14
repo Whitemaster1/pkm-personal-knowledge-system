@@ -13,9 +13,15 @@ import { useAuthStore } from "@/stores/auth";
 import { useNotesStore } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 
-defineProps<{
-  pageTitle: string;
-}>();
+withDefaults(
+  defineProps<{
+    pageTitle: string;
+    fullBleed?: boolean;
+  }>(),
+  {
+    fullBleed: false,
+  },
+);
 
 const router = useRouter();
 const appStore = useAppStore();
@@ -46,7 +52,7 @@ const sidebarToggleTitle = computed(() => {
 });
 
 function updateBreakpoint() {
-  isMobile.value = mediaQuery ? mediaQuery.matches : window.innerWidth < 768;
+  isMobile.value = mediaQuery ? mediaQuery.matches : window.innerWidth < 900;
   if (!isMobile.value) {
     mobileDrawerOpen.value = false;
   }
@@ -61,7 +67,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
 }
 
 onMounted(() => {
-  mediaQuery = window.matchMedia("(max-width: 767px)");
+  mediaQuery = window.matchMedia("(max-width: 899px)");
   updateBreakpoint();
   mediaQuery.addEventListener("change", updateBreakpoint);
   window.addEventListener("beforeunload", handleBeforeUnload);
@@ -190,6 +196,7 @@ async function handleLogout() {
     :is-mobile="isMobile"
     :sidebar-collapsed="sidebarCollapsed"
     :mobile-drawer-open="mobileDrawerOpen"
+    :has-list-pane="false"
     @close-mobile-drawer="mobileDrawerOpen = false"
   >
     <template #sidebar>
@@ -247,7 +254,9 @@ async function handleLogout() {
         </header>
 
         <div class="shell-body">
-          <slot :is-mobile="isMobile" />
+          <div class="shell-content" :class="{ 'is-full-bleed': fullBleed }">
+            <slot :is-mobile="isMobile" />
+          </div>
         </div>
       </div>
     </template>
@@ -275,7 +284,8 @@ async function handleLogout() {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: #ffffff;
+  background-color: var(--pkm-bg-paper, #FDFDFC);
+  color: var(--pkm-ink-primary, #18222F);
 }
 
 .shell-topbar {
@@ -286,8 +296,8 @@ async function handleLogout() {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  background-color: rgba(255, 255, 255, 0.94);
-  border-bottom: 1px solid rgba(55, 53, 47, 0.06);
+  background-color: var(--pkm-bg-paper, #FDFDFC);
+  border-bottom: 1px solid var(--pkm-border, rgba(24, 34, 47, 0.09));
 }
 
 .shell-topbar-left {
@@ -303,45 +313,45 @@ async function handleLogout() {
   height: 28px;
   border: none;
   background: transparent;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-md, 6px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #6b6a65;
+  color: var(--pkm-ink-secondary, #5A6778);
   cursor: pointer;
   flex-shrink: 0;
   padding: 0;
 }
 
 .sidebar-toggle-btn:hover {
-  background-color: rgba(55, 53, 47, 0.06);
-  color: #2f2e2a;
+  background-color: var(--pkm-accent-soft, rgba(30, 90, 110, 0.09));
+  color: var(--pkm-accent, #1E5A6E);
 }
 
 .shell-back-btn {
   height: 28px;
   padding: 0 10px;
-  border: 1px solid rgba(55, 53, 47, 0.1);
-  background-color: rgba(247, 247, 245, 0.72);
-  border-radius: 8px;
+  border: 1px solid var(--pkm-border, rgba(24, 34, 47, 0.09));
+  background-color: var(--pkm-bg-list, #F7F8FA);
+  border-radius: var(--pkm-radius-md, 6px);
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 12px;
   font-weight: 500;
-  color: #4b4a45;
+  color: var(--pkm-ink-secondary, #5A6778);
   cursor: pointer;
   flex-shrink: 0;
 }
 
 .shell-back-btn:hover {
-  background-color: rgba(55, 53, 47, 0.08);
-  border-color: rgba(55, 53, 47, 0.18);
-  color: #2f2e2a;
+  background-color: var(--pkm-hover-bg, rgba(24, 34, 47, 0.045));
+  border-color: var(--pkm-border-strong, rgba(24, 34, 47, 0.16));
+  color: var(--pkm-ink-primary, #18222F);
 }
 
 .shell-sep {
-  color: #c7c5bf;
+  color: var(--pkm-ink-muted, #8692A2);
   font-size: 13px;
   flex-shrink: 0;
 }
@@ -350,7 +360,7 @@ async function handleLogout() {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #37352f;
+  color: var(--pkm-ink-primary, #18222F);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -366,12 +376,28 @@ async function handleLogout() {
 .shell-body {
   flex: 1;
   min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-@media (max-width: 767px) {
+.shell-content {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.shell-content.is-full-bleed {
+  max-width: none;
+}
+
+@media (max-width: 899px) {
   .shell-topbar {
     padding: 0 10px;
     gap: 8px;

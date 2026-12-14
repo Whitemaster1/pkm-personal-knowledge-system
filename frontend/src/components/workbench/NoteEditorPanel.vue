@@ -5,16 +5,19 @@ import axios from "axios";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowRight,
   Check,
   Clock,
   Delete,
   Download,
   Expand,
+  Files,
   Fold,
   Folder,
   Loading,
   MagicStick,
+  Menu,
   MoreFilled,
   Paperclip,
   Picture,
@@ -74,15 +77,26 @@ import VersionHistoryDrawer from "./VersionHistoryDrawer.vue";
 import WikiLinkSuggestPopover from "./WikiLinkSuggestPopover.vue";
 import { sanitizeWikiLinks } from "./wikiLinkSanitizer";
 
-const props = defineProps<{
-  showAiStatus: boolean;
-  isMobile: boolean;
-  sidebarCollapsed: boolean;
-  breadcrumb: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    showAiStatus: boolean;
+    isMobile: boolean;
+    sidebarCollapsed: boolean;
+    breadcrumb: string;
+    listCollapsed?: boolean;
+    hasListPane?: boolean;
+  }>(),
+  {
+    listCollapsed: false,
+    hasListPane: false,
+  },
+);
 
 const emit = defineEmits<{
   toggleSidebar: [];
+  toggleListPane: [];
+  openMobileDrawer: [];
+  backToList: [];
   createNote: [];
 }>();
 
@@ -407,7 +421,7 @@ function handleEditorKeydownCapture(e: KeyboardEvent) {
 }
 
 // 工具栏显式排除 prettier / mermaid / github 等可能引入复杂外链或冗余按钮的项；索引 0 对应 #defToolbars 图片上传按钮
-// 移动端 (<768px) 使用 previewOnly 全宽单栏切换预览，避免左右 50%/50% 分屏挤压；PC 端保留分屏预览与纯预览按钮
+// 移动端 (<900px) 使用 previewOnly 全宽单栏切换预览，避免左右 50%/50% 分屏挤压；PC 端保留分屏预览与纯预览按钮
 const editorToolbars = computed<ToolbarNames[]>(() => [
   "bold",
   "underline",
@@ -802,9 +816,13 @@ const activeNoteTitle = computed(() => {
 });
 
 const sidebarToggleTitle = computed(() => {
-  if (props.isMobile) return "展开侧栏";
-  return props.sidebarCollapsed ? "展开侧栏" : "收起侧栏";
+  if (props.isMobile) return "打开导航";
+  return props.sidebarCollapsed ? "展开导航栏" : "收起导航栏";
 });
+
+const listToggleTitle = computed(() =>
+  props.listCollapsed ? "展开笔记目录" : "收起笔记目录",
+);
 
 watch(
   () => notesStore.saving,
@@ -1745,18 +1763,56 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
     <!-- 右侧极简轻量文档头栏 -->
     <header class="doc-topbar">
       <div class="topbar-left">
-        <button
-          type="button"
-          class="sidebar-toggle-btn"
-          :title="sidebarToggleTitle"
-          :aria-label="sidebarToggleTitle"
-          @click="emit('toggleSidebar')"
-        >
-          <el-icon>
-            <Expand v-if="isMobile || sidebarCollapsed" />
-            <Fold v-else />
-          </el-icon>
-        </button>
+        <template v-if="isMobile">
+          <button
+            v-if="hasListPane"
+            type="button"
+            class="back-to-list-btn"
+            title="返回目录"
+            aria-label="返回目录"
+            @click="emit('backToList')"
+          >
+            <el-icon><ArrowLeft /></el-icon>
+            <span>返回目录</span>
+          </button>
+
+          <button
+            type="button"
+            class="sidebar-toggle-btn"
+            title="打开导航"
+            aria-label="打开导航"
+            @click="emit('openMobileDrawer')"
+          >
+            <el-icon><Menu /></el-icon>
+          </button>
+        </template>
+
+        <template v-else>
+          <button
+            type="button"
+            class="sidebar-toggle-btn"
+            :title="sidebarToggleTitle"
+            :aria-label="sidebarToggleTitle"
+            @click="emit('toggleSidebar')"
+          >
+            <el-icon>
+              <Expand v-if="sidebarCollapsed" />
+              <Fold v-else />
+            </el-icon>
+          </button>
+
+          <button
+            v-if="hasListPane"
+            type="button"
+            class="sidebar-toggle-btn list-pane-toggle-btn"
+            :class="{ 'is-pane-visible': !listCollapsed }"
+            :title="listToggleTitle"
+            :aria-label="listToggleTitle"
+            @click="emit('toggleListPane')"
+          >
+            <el-icon><Files /></el-icon>
+          </button>
+        </template>
 
         <nav class="doc-breadcrumb" aria-label="文档路径">
           <span class="crumb-scope" :title="breadcrumb">{{ breadcrumb }}</span>
@@ -2296,7 +2352,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
                 <span class="tag-suggest-label">
                   <span
                     class="suggest-tag-dot"
-                    :style="{ backgroundColor: item.color || '#3B82F6' }"
+                    :style="{ backgroundColor: item.color || 'var(--pkm-accent, #1E5A6E)' }"
                   />
                   <span class="suggest-tag-name">{{ item.name }}</span>
                 </span>
@@ -2439,7 +2495,8 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: #ffffff;
+  background-color: var(--pkm-bg-paper, #FDFDFC);
+  color: var(--pkm-ink-primary, #18222F);
 }
 
 /* 极简轻量文档头栏 */
@@ -2451,8 +2508,8 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  background-color: rgba(255, 255, 255, 0.94);
-  border-bottom: 1px solid rgba(55, 53, 47, 0.06);
+  background-color: var(--pkm-bg-paper, #FDFDFC);
+  border-bottom: 1px solid var(--pkm-border);
 }
 
 .topbar-left {
@@ -2461,6 +2518,28 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   gap: 8px;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
+}
+
+.back-to-list-btn {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--pkm-accent-border);
+  background-color: var(--pkm-accent-soft);
+  color: var(--pkm-accent);
+  border-radius: var(--pkm-radius-md);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.back-to-list-btn:hover {
+  background-color: var(--pkm-accent);
+  color: var(--pkm-bg-elevated);
 }
 
 .sidebar-toggle-btn,
@@ -2469,11 +2548,11 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   height: 28px;
   border: none;
   background: transparent;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #6b6a65;
+  color: var(--pkm-ink-secondary);
   cursor: pointer;
   flex-shrink: 0;
   padding: 0;
@@ -2481,12 +2560,20 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 
 .sidebar-toggle-btn:hover:not(:disabled),
 .topbar-icon-btn:hover:not(:disabled) {
-  background-color: rgba(55, 53, 47, 0.06);
-  color: #2f2e2a;
+  background-color: var(--pkm-hover-bg);
+  color: var(--pkm-ink-primary);
+}
+
+.list-pane-toggle-btn {
+  flex-shrink: 0;
+}
+
+.list-pane-toggle-btn.is-pane-visible {
+  color: var(--pkm-accent);
 }
 
 .topbar-icon-btn.is-fav {
-  color: #f59e0b;
+  color: var(--pkm-amber, #B4691E);
 }
 
 .topbar-icon-btn:disabled {
@@ -2497,24 +2584,24 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 .topbar-action-btn {
   height: 28px;
   padding: 0 10px;
-  border: 1px solid rgba(55, 53, 47, 0.1);
-  background-color: rgba(247, 247, 245, 0.72);
-  border-radius: 6px;
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
+  border-radius: var(--pkm-radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
   font-size: 12px;
   font-weight: 500;
-  color: #4b4a45;
+  color: var(--pkm-ink-regular);
   cursor: pointer;
   flex-shrink: 0;
 }
 
 .topbar-action-btn:hover {
-  background-color: rgba(55, 53, 47, 0.08);
-  border-color: rgba(55, 53, 47, 0.18);
-  color: #2f2e2a;
+  background-color: var(--pkm-hover-bg);
+  border-color: var(--pkm-border-strong);
+  color: var(--pkm-ink-primary);
 }
 
 .doc-breadcrumb {
@@ -2523,7 +2610,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   gap: 6px;
   min-width: 0;
   font-size: 13px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
 }
 
 .crumb-scope {
@@ -2535,12 +2622,12 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 }
 
 .crumb-sep {
-  color: #c7c5bf;
+  color: var(--pkm-ink-disabled);
   flex-shrink: 0;
 }
 
 .crumb-title {
-  color: #37352f;
+  color: var(--pkm-ink-primary);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2568,7 +2655,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 .ai-reindex-btn {
   height: 24px;
   padding: 0 8px;
-  border-radius: 8px;
+  border-radius: var(--pkm-radius-md);
   font-size: 12px;
 }
 
@@ -2577,43 +2664,43 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
 }
 
 .save-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background-color: #d1d5db;
+  background-color: var(--pkm-ink-disabled);
 }
 
 .save-state.is-dirty {
-  color: #b45309;
+  color: var(--pkm-amber);
   font-weight: 500;
 }
 
 .save-state.is-dirty .save-dot {
-  background-color: #f59e0b;
+  background-color: var(--pkm-amber);
 }
 
 .save-state.is-saving .save-dot {
-  background-color: #3b82f6;
+  background-color: var(--pkm-accent);
 }
 
 .save-state.is-error {
-  color: #dc2626;
+  color: var(--pkm-danger);
 }
 
 .save-state.is-error .save-dot {
-  background-color: #ef4444;
+  background-color: var(--pkm-danger);
 }
 
 .doc-save-btn {
-  border-radius: 10px;
+  border-radius: var(--pkm-radius-md);
 }
 
 .trash-item-text {
-  color: #dc2626;
+  color: var(--pkm-danger);
 }
 
 /* 空状态画布 */
@@ -2623,29 +2710,30 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background-color: #ffffff;
+  background-color: var(--pkm-bg-paper, #FDFDFC);
 }
 
 .doc-empty-card {
   text-align: center;
   max-width: 380px;
   padding: 32px 28px;
-  border-radius: 18px;
-  background-color: #fafaf9;
-  border: 1px solid rgba(55, 53, 47, 0.06);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
 }
 
 .empty-title {
   margin: 0 0 8px;
-  font-size: 18px;
+  font-family: var(--pkm-font-serif);
+  font-size: 20px;
   font-weight: 600;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .empty-desc {
   margin: 0 0 20px;
   font-size: 13px;
-  color: #8f8e88;
+  color: var(--pkm-ink-secondary);
 }
 
 /* 居中超大沉浸文档画布：桌面端外层锁定不滚动，将滚动严格隔离到正文与预览各自区块内 */
@@ -2656,14 +2744,14 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  background-color: #ffffff;
+  background-color: var(--pkm-bg-paper, #FDFDFC);
 }
 
 .doc-sheet {
   width: 100%;
-  max-width: 820px;
+  max-width: calc(var(--pkm-measure, 72ch) + 64px);
   margin: 0 auto;
-  padding: 24px 44px 16px;
+  padding: 24px 32px 16px;
   flex: 1;
   min-height: 0;
   height: 100%;
@@ -2692,10 +2780,10 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   gap: 10px;
   padding: 10px 14px;
   margin-bottom: 14px;
-  border-radius: 12px;
-  background-color: #fffbeb;
-  border: 1px solid rgba(217, 119, 6, 0.24);
-  color: #92400e;
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-amber-soft);
+  border: 1px solid rgba(180, 105, 30, 0.28);
+  color: var(--el-color-warning-dark-2);
   font-size: 13px;
 }
 
@@ -2708,7 +2796,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 
 .recovery-icon {
   font-size: 16px;
-  color: #d97706;
+  color: var(--pkm-amber);
   flex-shrink: 0;
 }
 
@@ -2734,7 +2822,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   transform: translateY(-4px);
 }
 
-/* 无框大号标题输入 */
+/* 无框大号衬线标题输入 */
 .doc-title-input {
   flex-shrink: 0;
   display: block;
@@ -2751,12 +2839,12 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: -0.015em;
-  color: #1f2329;
-  font-family: inherit;
+  color: var(--pkm-ink-primary);
+  font-family: var(--pkm-font-serif);
 }
 
 .doc-title-input::placeholder {
-  color: #c9cdd4;
+  color: var(--pkm-ink-disabled);
 }
 
 /* 弱化边框的分类与标签属性行 */
@@ -2767,7 +2855,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   gap: 4px;
   padding-bottom: 12px;
   margin-bottom: 14px;
-  border-bottom: 1px solid rgba(55, 53, 47, 0.08);
+  border-bottom: 1px solid var(--pkm-border);
 }
 
 .prop-row {
@@ -2784,7 +2872,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .prop-control {
@@ -2799,18 +2887,18 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 .subtle-select :deep(.el-select__wrapper) {
   background-color: transparent;
   box-shadow: 0 0 0 1px transparent inset;
-  border-radius: 10px;
+  border-radius: var(--pkm-radius-md);
   padding: 2px 10px;
   transition: background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .subtle-select :deep(.el-select__wrapper:hover) {
-  background-color: rgba(55, 53, 47, 0.04);
+  background-color: var(--pkm-hover-bg);
 }
 
 .subtle-select :deep(.el-select__wrapper.is-focused) {
-  background-color: rgba(55, 53, 47, 0.04);
-  box-shadow: 0 0 0 1px rgba(55, 53, 47, 0.16) inset;
+  background-color: var(--pkm-hover-bg);
+  box-shadow: 0 0 0 1px var(--pkm-accent-border) inset;
 }
 
 .tag-option {
@@ -2854,16 +2942,16 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   width: 100%;
   min-height: 0;
   height: 100%;
-  border-radius: 14px;
+  border-radius: var(--pkm-radius-lg);
   overflow: hidden;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  --md-bk-color: #ffffff;
-  --md-bk-color-outstand: #f7f7f5;
-  --md-bk-hover-color: rgba(55, 53, 47, 0.05);
-  --md-border-color: rgba(55, 53, 47, 0.08);
-  --md-border-hover-color: rgba(55, 53, 47, 0.18);
-  --md-border-active-color: rgba(55, 53, 47, 0.28);
-  --md-color: #2f3136;
+  border: 1px solid var(--pkm-border);
+  --md-bk-color: var(--pkm-bg-paper, #FDFDFC);
+  --md-bk-color-outstand: var(--pkm-bg-list, #F7F8FA);
+  --md-bk-hover-color: var(--pkm-hover-bg);
+  --md-border-color: var(--pkm-border);
+  --md-border-hover-color: var(--pkm-border-strong);
+  --md-border-active-color: var(--pkm-accent-border);
+  --md-color: var(--pkm-ink-primary, #18222F);
 }
 
 .doc-md-editor :deep(.md-editor-code-head) {
@@ -2871,16 +2959,16 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 }
 
 .doc-md-editor :deep(.md-editor-code) {
-  border-radius: 12px;
+  border-radius: var(--pkm-radius-lg);
 }
 
 .doc-md-editor :deep(.md-editor-toolbar-wrapper) {
   padding: 4px 8px;
-  border-bottom: 1px solid rgba(55, 53, 47, 0.06);
+  border-bottom: 1px solid var(--pkm-border);
 }
 
 .doc-md-editor :deep(.md-editor-toolbar-item) {
-  border-radius: 8px;
+  border-radius: var(--pkm-radius-md);
 }
 
 .doc-md-editor :deep(.cm-editor) {
@@ -2901,7 +2989,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 .doc-md-editor :deep(.md-editor-preview) {
   font-size: 15px;
   line-height: 1.8;
-  color: #2f3136;
+  color: var(--pkm-ink-primary);
 }
 
 .doc-md-editor.is-wiki-suggest-open :deep(.cm-tooltip-autocomplete) {
@@ -2913,18 +3001,18 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   padding: 1px 6px;
   margin: 0 1px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-sm);
   font: inherit;
   line-height: inherit;
-  color: #2563eb;
-  background-color: rgba(37, 99, 235, 0.08);
+  color: var(--pkm-accent);
+  background-color: var(--pkm-accent-soft);
   cursor: pointer;
   text-decoration: none;
 }
 
 .doc-md-editor :deep(.pkm-wiki-link:hover) {
-  background-color: rgba(37, 99, 235, 0.16);
-  color: #1d4ed8;
+  background-color: rgba(30, 90, 110, 0.16);
+  color: var(--pkm-accent-hover);
 }
 
 .doc-bottom-panels {
@@ -2944,9 +3032,10 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 .doc-footer-meta {
   flex-shrink: 0;
   padding-top: 12px;
-  border-top: 1px solid rgba(55, 53, 47, 0.06);
+  border-top: 1px solid var(--pkm-border);
   font-size: 12px;
-  color: #9b9a97;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-muted);
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -2977,17 +3066,18 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #4b5563;
+  color: var(--pkm-ink-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .conflict-title {
   font-size: 13px;
   font-weight: 500;
-  color: #111827;
+  color: var(--pkm-ink-primary);
   padding: 6px 8px;
-  border-radius: 6px;
-  background-color: #f9fafb;
-  border: 1px solid #e5e7eb;
+  border-radius: var(--pkm-radius-md);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2997,14 +3087,14 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   width: 100%;
   height: 240px;
   padding: 10px;
-  border-radius: 6px;
-  border: 1px solid #d1d5db;
-  background-color: #f9fafb;
+  border-radius: var(--pkm-radius-md);
+  border: 1px solid var(--pkm-border-strong);
+  background-color: var(--pkm-bg-list);
   resize: vertical;
   font-size: 12px;
   line-height: 1.6;
-  color: #1f2937;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--pkm-ink-primary);
+  font-family: var(--pkm-font-mono);
 }
 
 .conflict-footer {
@@ -3018,19 +3108,73 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   margin-left: 0;
 }
 
-@media (max-width: 767px) {
+@media (min-width: 900px) and (max-width: 1180px) {
   .doc-topbar {
-    padding: 0 8px;
-    gap: 6px;
+    height: auto;
+    min-height: 46px;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 8px;
   }
 
   .topbar-left {
+    flex: 1 1 68px;
+    min-width: 68px;
+  }
+
+  .save-state span:last-child {
+    display: none;
+  }
+
+  .topbar-right {
+    gap: 4px;
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+
+  .topbar-action-btn {
+    width: 28px;
+    padding: 0;
+  }
+
+  .action-btn-label {
+    display: none;
+  }
+}
+
+@media (max-width: 899px) {
+  .doc-topbar {
+    height: auto;
+    min-height: 46px;
+    padding: 6px 8px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 6px;
+  }
+
+  .topbar-left {
+    flex: 1 1 112px;
+    min-width: 112px;
     gap: 4px;
   }
 
   .topbar-right {
     gap: 2px;
+    flex-wrap: wrap;
     min-width: 0;
+    max-width: 100%;
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+
+  .back-to-list-btn {
+    height: 26px;
+    padding: 0 6px;
+    gap: 3px;
+    font-size: 12px;
   }
 
   .crumb-scope,
@@ -3082,7 +3226,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 
   .doc-save-btn {
     height: 26px;
-    padding: 0 8px;
+    padding: 0 7px;
     font-size: 12px;
   }
 
@@ -3117,7 +3261,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   .doc-md-editor {
     min-height: 360px;
     height: clamp(360px, 58vh, 680px);
-    border-radius: 12px;
+    border-radius: var(--pkm-radius-lg);
   }
 
   /* 移动端样式兜底：即使短暂处于分屏态也转为纵向适配，严禁左右 50%/50% 挤压 */
@@ -3172,6 +3316,17 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   }
 }
 
+@media (max-width: 440px) {
+  .topbar-left {
+    flex: 1 1 auto;
+    min-width: max-content;
+  }
+
+  .doc-breadcrumb {
+    display: none;
+  }
+}
+
 /* ==================== M8：AI 建议标签 / 对照原图卡片 ==================== */
 .tags-prop-control {
   display: flex;
@@ -3187,15 +3342,15 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 
 .ai-tag-suggest-btn {
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: var(--pkm-radius-md);
 }
 
 .ocr-compare-panel {
   flex-shrink: 0;
   margin-top: 10px;
-  border-radius: 12px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #fafaf9;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   overflow: hidden;
 }
 
@@ -3209,7 +3364,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 }
 
 .ocr-card-header:hover {
-  background-color: rgba(55, 53, 47, 0.04);
+  background-color: var(--pkm-hover-bg);
 }
 
 .ocr-toggle-btn {
@@ -3225,42 +3380,43 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
   text-align: left;
   flex-wrap: wrap;
 }
 
 .ocr-toggle-icon {
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
 .ocr-brand-icon {
   font-size: 14px;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
 .ocr-panel-title {
   font-size: 12px;
   font-weight: 600;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
   flex-shrink: 0;
 }
 
 .ocr-conf-badge {
   padding: 1px 7px;
   border-radius: 999px;
-  background-color: rgba(55, 53, 47, 0.07);
+  background-color: var(--pkm-bg-inset);
   font-size: 11px;
-  color: #6b6a65;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
 .ocr-reocr-btn {
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: var(--pkm-radius-md);
 }
 
 .ocr-reocr-btn.is-ai-unconfigured {
@@ -3273,7 +3429,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   overflow-y: visible;
   overscroll-behavior: auto;
   padding: 10px 12px;
-  border-top: 1px solid rgba(55, 53, 47, 0.06);
+  border-top: 1px solid var(--pkm-border);
   display: flex;
   align-items: flex-start;
   gap: 12px;
@@ -3281,9 +3437,9 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 }
 
 .ocr-thumb-wrap {
-  border-radius: 10px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #ffffff;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-paper);
   padding: 4px;
   display: inline-flex;
   align-items: center;
@@ -3293,7 +3449,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 .ocr-source-thumb {
   width: 120px;
   height: 120px;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-md);
   cursor: zoom-in;
 }
 
@@ -3304,17 +3460,17 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   flex-direction: column;
   gap: 6px;
   font-size: 12px;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
   line-height: 1.5;
 }
 
 .ocr-reason-text {
   font-weight: 500;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .ocr-zoom-tip {
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .tag-suggest-body {
@@ -3330,7 +3486,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 .tag-suggest-hint {
   margin: 0;
   font-size: 12px;
-  color: #6b6a65;
+  color: var(--pkm-ink-secondary);
   line-height: 1.5;
 }
 
@@ -3338,7 +3494,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   padding: 16px 8px;
   text-align: center;
   font-size: 13px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .tag-suggest-toolbar {
@@ -3358,9 +3514,9 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 .tag-suggest-item {
   width: 100%;
   box-sizing: border-box;
-  border-radius: 10px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #fafaf9;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   padding: 8px 12px;
   display: flex;
   align-items: center;
@@ -3370,8 +3526,8 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 }
 
 .tag-suggest-item:hover {
-  border-color: rgba(37, 99, 235, 0.25);
-  background-color: #ffffff;
+  border-color: var(--pkm-accent-border);
+  background-color: var(--pkm-bg-paper);
 }
 
 .tag-suggest-checkbox {
@@ -3409,7 +3565,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   max-width: 100%;
   min-width: 0;
   font-size: 13px;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
 }
 
 .suggest-tag-dot {
@@ -3437,8 +3593,8 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 .tag-bound-badge {
   padding: 1px 7px;
   border-radius: 999px;
-  background-color: rgba(55, 53, 47, 0.08);
-  color: #6b6a65;
+  background-color: var(--pkm-bg-inset);
+  color: var(--pkm-ink-secondary);
   font-size: 11px;
 }
 
@@ -3450,13 +3606,13 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
 }
 
 .tag-source-badge.is-existing {
-  background-color: rgba(16, 185, 129, 0.12);
-  color: #047857;
+  background-color: var(--pkm-success-soft);
+  color: var(--pkm-success);
 }
 
 .tag-source-badge.is-new {
-  background-color: rgba(245, 158, 11, 0.14);
-  color: #b45309;
+  background-color: var(--pkm-amber-soft);
+  color: var(--pkm-amber);
 }
 
 .tag-suggest-footer {
@@ -3471,7 +3627,7 @@ async function handleInsertRelatedWikiLink(item: RelatedNoteItem) {
   margin-left: 0;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .ocr-card-content,
   .doc-bottom-panels :deep(.backlinks-content),
   .doc-bottom-panels :deep(.related-content) {

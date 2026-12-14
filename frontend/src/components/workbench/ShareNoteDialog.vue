@@ -253,7 +253,7 @@ async function handleDeleteShare(): Promise<void> {
   <el-dialog
     :model-value="visible"
     :title="dialogTitle"
-    width="min(520px, 94vw)"
+    width="min(520px, calc(100vw - 24px))"
     append-to-body
     :close-on-click-modal="!saving && !deleting"
     :close-on-press-escape="!saving && !deleting"
@@ -474,7 +474,7 @@ async function handleDeleteShare(): Promise<void> {
 .error-text {
   margin: 0;
   font-size: 13px;
-  color: #dc2626;
+  color: var(--pkm-danger);
 }
 
 .share-dialog-body {
@@ -485,9 +485,9 @@ async function handleDeleteShare(): Promise<void> {
 
 .share-link-card {
   padding: 14px;
-  border-radius: 14px;
-  background-color: #fafaf9;
-  border: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -519,7 +519,8 @@ async function handleDeleteShare(): Promise<void> {
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: #787774;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-secondary);
 }
 
 .share-url-row {
@@ -537,20 +538,26 @@ async function handleDeleteShare(): Promise<void> {
   min-width: 0;
 }
 
+.share-url-input :deep(.el-input__inner) {
+  font-family: var(--pkm-font-mono);
+  font-size: 12.5px;
+}
+
 .share-meta-hint {
   margin: 0;
   font-size: 12px;
-  color: #8f8e88;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-muted);
 }
 
 .share-intro-tip {
   padding: 12px 14px;
-  border-radius: 12px;
-  background-color: #fafaf9;
-  border: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
   font-size: 13px;
   line-height: 1.55;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
 }
 
 .share-form {
@@ -565,8 +572,8 @@ async function handleDeleteShare(): Promise<void> {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
 }
 
 .form-label-block {
@@ -582,12 +589,12 @@ async function handleDeleteShare(): Promise<void> {
   gap: 6px;
   font-size: 13px;
   font-weight: 500;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .form-desc {
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .form-field {
@@ -612,29 +619,36 @@ async function handleDeleteShare(): Promise<void> {
 }
 
 .preset-chip {
-  border: 1px solid rgba(55, 53, 47, 0.12);
-  background-color: #fafaf9;
-  color: #5f5e58;
+  border: 1px solid var(--pkm-border-strong);
+  background-color: var(--pkm-bg-list);
+  color: var(--pkm-ink-secondary);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   padding: 3px 9px;
   border-radius: 999px;
   cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .preset-chip:hover {
-  background-color: rgba(55, 53, 47, 0.08);
-  color: #2f2e2a;
+  background-color: var(--pkm-accent-soft);
+  border-color: var(--pkm-accent-border);
+  color: var(--pkm-accent);
 }
 
 .preset-chip.is-active {
-  background-color: rgba(37, 99, 235, 0.08);
-  border-color: rgba(37, 99, 235, 0.28);
-  color: #1d4ed8;
+  background-color: var(--pkm-active-bg);
+  border-color: var(--pkm-accent);
+  color: var(--pkm-accent);
   font-weight: 500;
 }
 
 .expiry-picker {
   width: 100%;
+}
+
+.expiry-picker :deep(.el-input__inner) {
+  font-variant-numeric: tabular-nums;
 }
 
 .pwd-mode-group {
@@ -649,11 +663,11 @@ async function handleDeleteShare(): Promise<void> {
 .pwd-hint {
   margin: 0;
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .pwd-hint.is-warn {
-  color: #b45309;
+  color: var(--pkm-amber);
 }
 
 .share-dialog-footer {
@@ -675,7 +689,7 @@ async function handleDeleteShare(): Promise<void> {
   margin-left: 0;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .share-url-row {
     flex-wrap: wrap;
   }
@@ -683,6 +697,29 @@ async function handleDeleteShare(): Promise<void> {
   .share-url-input {
     width: 100%;
     flex-basis: 100%;
+  }
+
+  .share-url-row :deep(.el-button) {
+    flex: 1 1 0;
+  }
+
+  .pwd-mode-group {
+    width: 100%;
+  }
+
+  .pwd-mode-group :deep(.el-radio-button) {
+    flex: 1 1 auto;
+  }
+
+  .pwd-mode-group :deep(.el-radio-button__inner) {
+    width: 100%;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .footer-right {
+    flex: 1 1 auto;
+    justify-content: flex-end;
   }
 }
 </style>

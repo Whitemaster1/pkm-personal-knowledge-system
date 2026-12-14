@@ -1,16 +1,4 @@
-:root {
-  color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --pkm-sidebar-bg: #f7f7f5;
-  --pkm-canvas-bg: #ffffff;
-  --pkm-border-subtle: rgba(55, 53, 47, 0.08);
-  --pkm-hover-bg: rgba(55, 53, 47, 0.05);
-  --pkm-active-bg: rgba(55, 53, 47, 0.08);
-  --pkm-text-primary: #37352f;
-  --pkm-text-secondary: #787774;
-  --pkm-text-muted: #9b9a97;
-}
+@import "./tokens.css";
 
 * {
   box-sizing: border-box;
@@ -20,82 +8,106 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background-color: var(--pkm-canvas-bg);
-  color: var(--pkm-text-primary);
+  font-family: var(--pkm-font-sans);
+  background-color: var(--pkm-bg-paper);
+  color: var(--pkm-ink-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* 全站可交互按钮弹簧回弹动效：按压微缩蓄力，松开使用弹性曲线回弹 */
+/* 克制的按钮状态过渡，不使用弹簧缩放回弹 */
 button,
 .el-button {
-  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
-  transition-duration: 0.36s, 0.18s, 0.18s, 0.18s, 0.18s, 0.18s;
-  transition-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1), ease, ease, ease, ease, ease;
+  transition-property: background-color, border-color, color, box-shadow, opacity;
+  transition-duration: 0.16s;
+  transition-timing-function: ease;
 }
 
-button:not(:disabled):not([aria-disabled="true"]):not(.is-disabled):not(.is-loading):active,
-.el-button:not(:disabled):not([aria-disabled="true"]):not(.is-disabled):not(.is-loading):active {
-  transform: scale(0.96);
-  transition-duration: 0.08s, 0.12s, 0.12s, 0.12s, 0.12s, 0.12s;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1), ease, ease, ease, ease, ease;
+/* 覆写 Element Plus 主按钮悬停与激活态，对齐深孔雀青沉稳交互 */
+.el-button--primary {
+  --el-button-hover-bg-color: var(--pkm-accent-hover);
+  --el-button-hover-border-color: var(--pkm-accent-hover);
+  --el-button-active-bg-color: var(--pkm-accent-active);
+  --el-button-active-border-color: var(--pkm-accent-active);
 }
 
-/* 禁用态与加载态禁止缩放 */
-button:disabled,
-button[aria-disabled="true"],
-.el-button:disabled,
-.el-button.is-disabled,
-.el-button.is-loading,
-button:disabled:active,
-button[aria-disabled="true"]:active,
-.el-button:disabled:active,
-.el-button.is-disabled:active,
-.el-button.is-loading:active {
-  transform: none !important;
+/* 清晰键盘焦点环（豁免自带内部焦点框的输入控件） */
+:focus-visible {
+  outline: 2px solid var(--pkm-accent);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[contenteditable="true"]:focus-visible,
+.cm-editor *:focus-visible {
+  outline: none;
+}
+
+/* 等宽数字对齐（页码、表格、计数与日期时间） */
+.tabular-nums,
+.el-pagination,
+.el-table {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 尊重系统减弱动态效果偏好 */
 @media (prefers-reduced-motion: reduce) {
-  button,
-  .el-button {
-    transition-duration: 0.01ms !important;
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
-  }
-
-  button:not(:disabled):not([aria-disabled="true"]):not(.is-disabled):not(.is-loading):active,
-  .el-button:not(:disabled):not([aria-disabled="true"]):not(.is-disabled):not(.is-loading):active {
-    transform: none !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
-/* 全站区块与浮层柔和圆弧风格统一 */
+/* 书房克制浮层与卡片容器样式 */
 .el-dialog,
 .el-message-box {
-  border-radius: 16px !important;
+  border-radius: var(--pkm-radius-xl) !important;
+  border: 1px solid var(--pkm-border);
+  box-shadow: var(--pkm-shadow-overlay);
+  background-color: var(--pkm-bg-paper);
   overflow: hidden;
 }
 
 .el-drawer {
-  border-radius: 18px 0 0 18px !important;
+  border-radius: 0 !important;
+  background-color: var(--pkm-bg-paper);
   overflow: hidden;
+}
+
+.el-drawer.rtl {
+  border-left: 1px solid var(--pkm-border);
+}
+
+.el-drawer.ltr {
+  border-right: 1px solid var(--pkm-border);
 }
 
 .el-dropdown__popper .el-dropdown-menu,
 .el-select__popper.el-popper {
-  border-radius: 12px !important;
+  border-radius: var(--pkm-radius-lg) !important;
+  border: 1px solid var(--pkm-border);
+  box-shadow: var(--pkm-shadow-overlay);
   overflow: hidden;
 }
 
 .el-card {
-  border-radius: 14px !important;
+  border-radius: var(--pkm-radius-lg) !important;
+  border-color: var(--pkm-border);
+  box-shadow: none;
+  background-color: var(--pkm-bg-paper);
 }
 
 .el-button:not(.is-circle):not(.is-round) {
-  border-radius: 10px;
+  border-radius: var(--pkm-radius-md);
 }
 
-/* 细圆角柔和滚动条 */
+/* 细圆角深靛墨滚动条 */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -106,12 +118,12 @@ button[aria-disabled="true"]:active,
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: rgba(55, 53, 47, 0.16);
+  background-color: rgba(24, 34, 47, 0.16);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(55, 53, 47, 0.28);
+  background-color: rgba(24, 34, 47, 0.28);
 }
 
 @media print {
@@ -122,5 +134,6 @@ button[aria-disabled="true"]:active,
     min-height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
+    color: #18222F !important;
   }
 }

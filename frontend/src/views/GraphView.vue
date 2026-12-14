@@ -38,16 +38,16 @@ interface CategoryFilterOption {
 }
 
 const CATEGORY_PALETTE = [
-  "#2563eb",
-  "#059669",
-  "#d97706",
-  "#7c3aed",
-  "#db2777",
-  "#0891b2",
-  "#ea580c",
-  "#4f46e5",
+  "#1E5A6E",
+  "#237A57",
+  "#B4691E",
+  "#4A6572",
+  "#5E548E",
+  "#2D7D88",
+  "#8C583A",
+  "#3B5978",
 ];
-const UNCLASSIFIED_COLOR = "#9ca3af";
+const UNCLASSIFIED_COLOR = "#8692A2";
 
 const router = useRouter();
 const notesStore = useNotesStore();
@@ -150,13 +150,15 @@ function buildGraphOption(): GraphOption {
     tooltip: {
       trigger: "item",
       confine: true,
-      backgroundColor: "rgba(255, 255, 255, 0.96)",
-      borderColor: "rgba(55, 53, 47, 0.12)",
+      backgroundColor: "rgba(253, 253, 252, 0.98)",
+      borderColor: "rgba(24, 34, 47, 0.16)",
       borderWidth: 1,
       textStyle: {
-        color: "#37352f",
+        color: "#18222F",
         fontSize: 12,
       },
+      extraCssText:
+        "border-radius: 8px; box-shadow: 0 10px 28px rgba(24, 34, 47, 0.12);",
       formatter: (params: unknown) => {
         const evt = params as {
           dataType?: string;
@@ -167,14 +169,16 @@ function buildGraphOption(): GraphOption {
           if (!meta) return "";
           const title = escapeHtml(meta.title || "无标题笔记");
           const catName = escapeHtml(meta.category_name || "未分类");
-          const favText = meta.is_favorite ? " · ★ 已收藏" : "";
+          const favHtml = meta.is_favorite
+            ? `<span style="color:#B4691E;margin-left:6px;">★ 已收藏</span>`
+            : "";
           const updatedText = escapeHtml(formatDateTime(meta.updated_at));
           return [
-            `<div style="max-width:240px;line-height:1.55;">`,
-            `<div style="font-weight:600;font-size:13px;color:#1f2329;margin-bottom:4px;word-break:break-word;">${title}</div>`,
-            `<div style="color:#6b6a65;">分类：${catName}${favText}</div>`,
-            `<div style="color:#6b6a65;">关联度：${meta.degree} 条连接</div>`,
-            `<div style="color:#9b9a97;font-size:11px;margin-top:2px;">更新于 ${updatedText} · 点击打开笔记</div>`,
+            `<div style="max-width:240px;line-height:1.55;font-variant-numeric:tabular-nums;">`,
+            `<div style="font-weight:600;font-size:13px;color:#18222F;margin-bottom:4px;word-break:break-word;">${title}</div>`,
+            `<div style="color:#5A6778;">分类：${catName}${favHtml}</div>`,
+            `<div style="color:#5A6778;">关联度：${meta.degree} 条连接</div>`,
+            `<div style="color:#8692A2;font-size:11px;margin-top:2px;">更新于 ${updatedText}（点击打开笔记）</div>`,
             `</div>`,
           ].join("");
         }
@@ -185,7 +189,7 @@ function buildGraphOption(): GraphOption {
           const dstTitle = escapeHtml(
             nodeMetaMap.get(String(evt.data.target))?.title || `#${evt.data.target}`,
           );
-          return `<div style="font-size:12px;">${srcTitle} → ${dstTitle}</div>`;
+          return `<div style="font-size:12px;color:#18222F;">${srcTitle} → ${dstTitle}</div>`;
         }
         return "";
       },
@@ -201,7 +205,7 @@ function buildGraphOption(): GraphOption {
               itemWidth: 10,
               itemHeight: 10,
               textStyle: {
-                color: "#5f5e58",
+                color: "#5A6778",
                 fontSize: 12,
               },
               data: categories.map((c) => c.name),
@@ -224,11 +228,15 @@ function buildGraphOption(): GraphOption {
         categories,
         edgeSymbol: ["none", "arrow"],
         edgeSymbolSize: [4, 7],
+        itemStyle: {
+          borderColor: "#FDFDFC",
+          borderWidth: 1.5,
+        },
         label: {
           show: true,
           position: "bottom",
           distance: 5,
-          color: "#37352f",
+          color: "#18222F",
           fontSize: 11,
           formatter: (p: { name?: string }) => {
             const raw = p.name || "";
@@ -239,7 +247,7 @@ function buildGraphOption(): GraphOption {
           hideOverlap: true,
         },
         lineStyle: {
-          color: "rgba(100, 116, 139, 0.35)",
+          color: "rgba(74, 101, 114, 0.34)",
           width: 1.4,
           curveness: 0.14,
         },
@@ -248,7 +256,7 @@ function buildGraphOption(): GraphOption {
           scale: true,
           lineStyle: {
             width: 2.6,
-            color: "#2563eb",
+            color: "#1E5A6E",
           },
         },
         force: {
@@ -265,6 +273,7 @@ function buildGraphOption(): GraphOption {
 async function handleNodeClick(noteId: number) {
   const ok = await notesStore.selectNote(noteId);
   if (!ok) return;
+  notesStore.mobileTab = "editor";
   await router.push("/");
 }
 
@@ -362,10 +371,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <WorkbenchPageShell page-title="知识图谱">
+  <WorkbenchPageShell page-title="知识图谱" :full-bleed="true">
     <template #topbar-actions>
       <span class="graph-stat-pill">
-        {{ nodes.length }} 篇笔记 · {{ links.length }} 条关联
+        {{ nodes.length }} 篇笔记 / {{ links.length }} 条关联
       </span>
     </template>
 
@@ -470,7 +479,7 @@ onUnmounted(() => {
           v-if="!loading && !errorMessage && nodes.length > 0"
           class="graph-hint-bar"
         >
-          <span>滚轮缩放 · 拖拽平移或调整节点 · 悬停高亮邻接 · 点击节点打开笔记</span>
+          <span>滚轮缩放，拖拽平移或调整节点，悬停高亮邻接，点击节点打开笔记</span>
         </div>
       </div>
     </div>
@@ -481,16 +490,20 @@ onUnmounted(() => {
 .graph-stat-pill {
   padding: 3px 10px;
   border-radius: 999px;
-  background-color: rgba(55, 53, 47, 0.06);
-  color: #5f5e58;
+  background-color: var(--pkm-bg-inset);
+  color: var(--pkm-ink-secondary);
   font-size: 12px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .graph-page-container {
+  width: 100%;
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  padding: 14px 18px 16px;
+  padding: 14px 20px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -499,10 +512,11 @@ onUnmounted(() => {
 
 .graph-toolbar {
   flex-shrink: 0;
+  min-width: 0;
   padding: 10px 14px;
-  border-radius: 14px;
-  background-color: #fafaf9;
-  border: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -515,17 +529,20 @@ onUnmounted(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px 16px;
+  min-width: 0;
 }
 
 .toolbar-control {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .toolbar-label {
   font-size: 12px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
@@ -534,7 +551,7 @@ onUnmounted(() => {
 }
 
 .graph-category-select :deep(.el-select__wrapper) {
-  border-radius: 10px;
+  border-radius: var(--pkm-radius-md);
 }
 
 .toolbar-right {
@@ -550,10 +567,11 @@ onUnmounted(() => {
 .graph-stage-card {
   position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  border-radius: 16px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background: radial-gradient(circle at 50% 45%, #ffffff 0%, #fafaf9 100%);
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-paper);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -571,7 +589,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background-color: rgba(255, 255, 255, 0.92);
+  background-color: rgba(253, 253, 252, 0.92);
 }
 
 .graph-skeleton {
@@ -581,9 +599,9 @@ onUnmounted(() => {
 .graph-empty-card {
   max-width: 420px;
   padding: 28px 24px;
-  border-radius: 16px;
-  background-color: #fafaf9;
-  border: 1px solid rgba(55, 53, 47, 0.07);
+  border-radius: var(--pkm-radius-xl);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -593,21 +611,22 @@ onUnmounted(() => {
 
 .empty-icon {
   font-size: 28px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
 }
 
 .empty-title {
   margin: 0;
-  font-size: 16px;
+  font-family: var(--pkm-font-serif);
+  font-size: 17px;
   font-weight: 600;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .empty-desc {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
 }
 
 .graph-hint-bar {
@@ -617,13 +636,21 @@ onUnmounted(() => {
   pointer-events: none;
   padding: 4px 10px;
   border-radius: 999px;
-  background-color: rgba(255, 255, 255, 0.86);
-  border: 1px solid rgba(55, 53, 47, 0.07);
+  background-color: rgba(253, 253, 252, 0.92);
+  border: 1px solid var(--pkm-border);
   font-size: 11px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 899px) {
+  .graph-stat-pill {
+    padding: 2px 8px;
+    font-size: 11px;
+    max-width: 165px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .graph-page-container {
     padding: 10px 10px 12px;
     gap: 10px;

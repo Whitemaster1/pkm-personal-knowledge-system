@@ -10,7 +10,6 @@ import {
   Delete,
   Document,
   Edit,
-  EditPen,
   Files,
   Fold,
   Folder,
@@ -37,12 +36,19 @@ import { useNotesStore, type NoteFilterMode } from "@/stores/notes";
 import { useTaxonomyStore } from "@/stores/taxonomy";
 import PhotoCaptureDialog from "@/components/workbench/PhotoCaptureDialog.vue";
 
-const props = defineProps<{
-  isMobile: boolean;
-  displayName: string;
-  healthStatus: "ok" | "degraded" | "error" | "unknown";
-  healthLoading?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    isMobile: boolean;
+    displayName: string;
+    healthStatus: "ok" | "degraded" | "error" | "unknown";
+    healthLoading?: boolean;
+    hideNoteList?: boolean;
+  }>(),
+  {
+    healthLoading: false,
+    hideNoteList: false,
+  },
+);
 
 const emit = defineEmits<{
   selectFilter: [];
@@ -77,6 +83,9 @@ function openPhotoCaptureDialog() {
 
 function handlePhotoNoteSelected(noteId: number) {
   if (props.isMobile) {
+    if (!isHomeRoute.value) {
+      notesStore.mobileTab = "editor";
+    }
     emit("collapseSidebar");
   }
   emit("selectNote", noteId);
@@ -138,21 +147,33 @@ const orderingModel = computed({
 
 async function handleQuickFilter(mode: Exclude<NoteFilterMode, "category" | "tag">) {
   await notesStore.applyFilter(mode);
+  if (props.isMobile) {
+    notesStore.mobileTab = "list";
+  }
   emit("selectFilter");
 }
 
 async function handleNodeClick(data: CategoryTreeNode) {
   await notesStore.applyFilter("category", data.id);
+  if (props.isMobile) {
+    notesStore.mobileTab = "list";
+  }
   emit("selectFilter");
 }
 
 async function handleSelectTag(tagId: number) {
   await notesStore.applyFilter("tag", tagId);
+  if (props.isMobile) {
+    notesStore.mobileTab = "list";
+  }
   emit("selectFilter");
 }
 
 async function handleResetFilter() {
   await notesStore.resetFilter();
+  if (props.isMobile) {
+    notesStore.mobileTab = "list";
+  }
   emit("selectFilter");
 }
 
@@ -279,17 +300,6 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
         <button
           type="button"
           class="icon-action-btn"
-          :disabled="notesStore.creating"
-          title="新建笔记"
-          aria-label="新建笔记"
-          @click="emit('createNote')"
-        >
-          <el-icon><EditPen /></el-icon>
-        </button>
-
-        <button
-          type="button"
-          class="icon-action-btn"
           :title="isMobile ? '关闭侧栏' : '收起侧栏'"
           :aria-label="isMobile ? '关闭侧栏' : '收起侧栏'"
           @click="emit('collapseSidebar')"
@@ -300,6 +310,20 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
           </el-icon>
         </button>
       </div>
+    </div>
+
+    <!-- 导轨顶部通栏主操作：深孔雀青新建笔记 -->
+    <div class="sidebar-primary-action">
+      <button
+        type="button"
+        class="new-note-cta"
+        :disabled="notesStore.creating"
+        aria-label="新建笔记"
+        @click="emit('createNote')"
+      >
+        <el-icon><Plus /></el-icon>
+        <span>{{ notesStore.creating ? "正在创建..." : "新建笔记" }}</span>
+      </button>
     </div>
 
     <!-- 侧栏可滚动导航与当前视角极简文档列表 -->
@@ -523,8 +547,8 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
         </div>
       </section>
 
-      <!-- 当前视角极简文档列表 -->
-      <section class="nav-section doc-list-section">
+      <!-- 当前视角极简文档列表（三栏模式下由 NoteListPanel 接管） -->
+      <section v-if="!hideNoteList" class="nav-section doc-list-section">
         <div class="section-header doc-list-header">
           <div class="doc-list-title-wrap">
             <span class="section-title doc-view-label" :title="currentFilterLabel">
@@ -708,8 +732,8 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: #f7f7f5;
-  color: #37352f;
+  background-color: var(--pkm-bg-rail, #EEF1F4);
+  color: var(--pkm-ink-primary, #18222F);
 }
 
 .sidebar-header {
@@ -720,7 +744,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  border-bottom: 1px solid rgba(55, 53, 47, 0.07);
+  border-bottom: 1px solid var(--pkm-border);
 }
 
 .brand-account-wrap {
@@ -738,9 +762,10 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   width: 22px;
   height: 22px;
   flex-shrink: 0;
-  border-radius: 6px;
-  background-color: #2f2e2a;
-  color: #ffffff;
+  border-radius: var(--pkm-radius-md);
+  background-color: var(--pkm-accent, #1E5A6E);
+  color: var(--pkm-bg-elevated, #FFFFFF);
+  font-family: var(--pkm-font-serif);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.4px;
@@ -756,18 +781,18 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   border: none;
   background: transparent;
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-md);
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 13px;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
   cursor: pointer;
   min-width: 0;
 }
 
 .account-trigger:hover {
-  background-color: rgba(55, 53, 47, 0.06);
+  background-color: var(--pkm-hover-bg);
 }
 
 .brand-name {
@@ -776,7 +801,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 }
 
 .account-divider {
-  color: #b4b2ac;
+  color: var(--pkm-ink-disabled);
   flex-shrink: 0;
 }
 
@@ -784,18 +809,18 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
   font-size: 12px;
 }
 
 .account-arrow {
   font-size: 11px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
 .logout-item-text {
-  color: #dc2626;
+  color: var(--pkm-danger, #B83B3B);
 }
 
 .sidebar-header-actions {
@@ -810,18 +835,18 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   height: 28px;
   border: none;
   background: transparent;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #6b6a65;
+  color: var(--pkm-ink-secondary);
   cursor: pointer;
   padding: 0;
 }
 
 .icon-action-btn:hover:not(:disabled) {
-  background-color: rgba(55, 53, 47, 0.07);
-  color: #2f2e2a;
+  background-color: var(--pkm-hover-bg);
+  color: var(--pkm-ink-primary);
 }
 
 .icon-action-btn:disabled {
@@ -834,26 +859,61 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background-color: #9ca3af;
+  background-color: var(--pkm-ink-muted);
 }
 
 .status-dot.is-ok {
-  background-color: #10b981;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+  background-color: var(--pkm-success);
+  box-shadow: 0 0 0 2px var(--pkm-success-soft);
 }
 
 .status-dot.is-degraded {
-  background-color: #f59e0b;
-  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.18);
+  background-color: var(--pkm-amber);
+  box-shadow: 0 0 0 2px var(--pkm-amber-soft);
 }
 
 .status-dot.is-error {
-  background-color: #ef4444;
-  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.18);
+  background-color: var(--pkm-danger);
+  box-shadow: 0 0 0 2px var(--pkm-danger-soft);
 }
 
 .status-dot.is-pulsing {
   opacity: 0.6;
+}
+
+.sidebar-primary-action {
+  flex-shrink: 0;
+  padding: 10px 10px 4px;
+}
+
+.new-note-cta {
+  width: 100%;
+  height: 34px;
+  border: none;
+  border-radius: var(--pkm-radius-md);
+  background-color: var(--pkm-accent, #1E5A6E);
+  color: var(--pkm-bg-elevated, #FFFFFF);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+.new-note-cta:hover:not(:disabled) {
+  background-color: var(--pkm-accent-hover, #164656);
+}
+
+.new-note-cta:active:not(:disabled) {
+  background-color: var(--pkm-accent-active, #123946);
+}
+
+.new-note-cta:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .sidebar-scroll {
@@ -861,20 +921,22 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 10px 8px 20px;
+  padding: 6px 8px 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .nav-section {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px;
-  border-radius: 12px;
-  background-color: rgba(255, 255, 255, 0.52);
-  border: 1px solid rgba(55, 53, 47, 0.05);
+  padding: 4px 2px 2px;
+}
+
+.nav-section + .nav-section {
+  padding-top: 10px;
+  border-top: 1px solid var(--pkm-border);
 }
 
 .section-header {
@@ -886,20 +948,19 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 }
 
 .section-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  color: #8f8e88;
-  letter-spacing: 0.02em;
+  color: var(--pkm-ink-muted);
 }
 
 .section-action-btn {
   font-size: 12px;
-  color: #6b6a65;
+  color: var(--pkm-ink-secondary);
   padding: 0 4px;
 }
 
 .section-action-btn:hover {
-  color: #2f2e2a;
+  color: var(--pkm-accent);
 }
 
 .quick-item,
@@ -911,58 +972,59 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 9px;
+  border-radius: var(--pkm-radius-md);
   font-size: 13px;
-  color: #37352f;
+  color: var(--pkm-ink-regular);
   cursor: pointer;
   text-align: left;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .item-icon {
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
 .quick-item:hover,
 .tag-nav-item:hover {
-  background-color: rgba(55, 53, 47, 0.05);
+  background-color: var(--pkm-hover-bg);
 }
 
 .quick-item.is-active,
 .tag-nav-item.is-active {
-  background-color: rgba(55, 53, 47, 0.09);
-  color: #1f2329;
+  background-color: var(--pkm-accent-soft);
+  color: var(--pkm-accent);
   font-weight: 600;
 }
 
 .quick-item.is-active .item-icon {
-  color: #1f2329;
+  color: var(--pkm-accent);
 }
 
 .sidebar-scroll :deep(.el-tree) {
   background-color: transparent;
-  color: #37352f;
+  color: var(--pkm-ink-regular);
 }
 
 .sidebar-scroll :deep(.el-tree-node__content) {
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--pkm-radius-md);
   background-color: transparent;
 }
 
 .sidebar-scroll :deep(.el-tree-node__content:hover) {
-  background-color: rgba(55, 53, 47, 0.05);
+  background-color: var(--pkm-hover-bg);
 }
 
 .sidebar-scroll :deep(.el-tree-node.is-current > .el-tree-node__content) {
-  background-color: rgba(55, 53, 47, 0.09);
-  color: #1f2329;
+  background-color: var(--pkm-accent-soft);
+  color: var(--pkm-accent);
   font-weight: 600;
 }
 
 .sidebar-scroll :deep(.el-tree__empty-text) {
   font-size: 12px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
 }
 
 .tree-node-row {
@@ -984,8 +1046,12 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 }
 
 .node-icon {
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
+}
+
+.sidebar-scroll :deep(.el-tree-node.is-current > .el-tree-node__content) .node-icon {
+  color: var(--pkm-accent);
 }
 
 .node-name {
@@ -998,7 +1064,8 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 
 .node-count {
   font-size: 11px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
@@ -1041,11 +1108,12 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 
 .tag-count {
   font-size: 11px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
-/* 当前视角极简文档列表 */
+/* 当前视角极简文档列表（仅在 !hideNoteList 子页面使用） */
 .doc-list-section {
   gap: 6px;
 }
@@ -1066,12 +1134,13 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
 }
 
 .doc-total-badge {
   font-size: 11px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
@@ -1099,16 +1168,16 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 }
 
 .sidebar-ordering-select :deep(.el-select__wrapper) {
-  background-color: rgba(55, 53, 47, 0.04);
+  background-color: var(--pkm-bg-inset);
   box-shadow: none;
-  border-radius: 9px;
+  border-radius: var(--pkm-radius-md);
   min-height: 24px;
   padding: 0 8px;
   font-size: 12px;
 }
 
 .sidebar-ordering-select :deep(.el-select__wrapper:hover) {
-  background-color: rgba(55, 53, 47, 0.07);
+  background-color: var(--pkm-hover-bg);
 }
 
 .doc-list-loading {
@@ -1125,17 +1194,17 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: 9px;
+  border-radius: var(--pkm-radius-md);
   padding-right: 4px;
   transition: background-color 0.15s;
 }
 
 .doc-item-row:hover {
-  background-color: rgba(55, 53, 47, 0.05);
+  background-color: var(--pkm-hover-bg);
 }
 
 .doc-item-row.is-active {
-  background-color: rgba(55, 53, 47, 0.09);
+  background-color: var(--pkm-accent-soft);
 }
 
 .doc-item-btn {
@@ -1148,24 +1217,24 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   gap: 7px;
   padding: 6px 6px 6px 8px;
   font-size: 13px;
-  color: #37352f;
+  color: var(--pkm-ink-regular);
   cursor: pointer;
   text-align: left;
 }
 
 .doc-item-row.is-active .doc-item-btn {
-  color: #1f2329;
+  color: var(--pkm-accent);
   font-weight: 600;
 }
 
 .doc-item-icon {
   font-size: 14px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
 .doc-item-row.is-active .doc-item-icon {
-  color: #37352f;
+  color: var(--pkm-accent);
 }
 
 .doc-item-title {
@@ -1180,8 +1249,8 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   border: none;
   background: transparent;
   padding: 3px;
-  border-radius: 4px;
-  color: #9b9a97;
+  border-radius: var(--pkm-radius-sm);
+  color: var(--pkm-ink-muted);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -1199,7 +1268,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 
 .doc-fav-btn.is-fav,
 .doc-fav-btn:hover:not(:disabled) {
-  color: #f59e0b;
+  color: var(--pkm-amber, #B4691E);
 }
 
 .doc-fav-btn:disabled {
@@ -1210,7 +1279,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 .empty-tip {
   padding: 6px 8px;
   font-size: 12px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
 }
 
 .doc-empty-tip {
@@ -1234,9 +1303,9 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 .doc-empty-card.is-favorite {
   margin: 4px 2px;
   padding: 14px 12px;
-  border-radius: 10px;
-  background-color: #fafaf9;
-  border: 1px dashed rgba(55, 53, 47, 0.14);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-paper);
+  border: 1px dashed var(--pkm-border-strong);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -1246,21 +1315,21 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
 
 .doc-empty-icon {
   font-size: 20px;
-  color: #f59e0b;
+  color: var(--pkm-amber, #B4691E);
 }
 
 .doc-empty-title {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .doc-empty-desc {
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
 }
 
 .doc-empty-actions {
@@ -1297,7 +1366,7 @@ async function handleDeleteCategory(cat: CategoryTreeNode) {
   font-size: 12px;
 }
 
-@media (hover: none), (max-width: 767px) {
+@media (hover: none), (max-width: 899px) {
   .tree-node-actions {
     display: flex;
   }

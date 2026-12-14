@@ -181,67 +181,72 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
 .backlinks-panel {
   flex-shrink: 0;
   margin-top: 10px;
-  border-radius: 12px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #fafaf9;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   overflow: hidden;
 }
 
 .backlinks-header {
   width: 100%;
-  height: 36px;
-  padding: 0 12px;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 12px;
   border: none;
   background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   cursor: pointer;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
   text-align: left;
 }
 
 .backlinks-header:hover {
-  background-color: rgba(55, 53, 47, 0.04);
+  background-color: var(--pkm-hover-bg);
 }
 
 .backlinks-header-left {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
 
 .panel-toggle-icon {
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
 .panel-brand-icon {
   font-size: 14px;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
 .panel-title {
   font-size: 12px;
   font-weight: 600;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .panel-count-badge {
   padding: 1px 7px;
   border-radius: 999px;
-  background-color: rgba(55, 53, 47, 0.07);
+  background-color: var(--pkm-bg-inset);
   font-size: 11px;
-  color: #6b6a65;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-secondary);
+  flex-shrink: 0;
 }
 
 .panel-loading-hint {
   font-size: 11px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
@@ -250,7 +255,7 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px 12px 10px;
-  border-top: 1px solid rgba(55, 53, 47, 0.06);
+  border-top: 1px solid var(--pkm-border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -260,25 +265,33 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
-  color: #dc2626;
+  color: var(--pkm-danger);
   padding: 4px 0;
+}
+
+.panel-error-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .panel-empty-tip {
   padding: 6px 2px 2px;
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   line-height: 1.5;
 }
 
 .panel-empty-tip code {
   padding: 1px 5px;
-  border-radius: 5px;
-  background-color: rgba(55, 53, 47, 0.07);
+  border-radius: var(--pkm-radius-sm);
+  background-color: var(--pkm-bg-inset);
+  font-family: var(--pkm-font-mono);
   font-size: 11px;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .link-group {
@@ -290,7 +303,7 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
 .link-group-title {
   font-size: 11px;
   font-weight: 600;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .outlink-chips {
@@ -300,10 +313,10 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
 }
 
 .outlink-chip {
-  border: 1px solid rgba(37, 99, 235, 0.18);
-  background-color: rgba(37, 99, 235, 0.06);
-  color: #1d4ed8;
-  border-radius: 8px;
+  border: 1px solid var(--pkm-accent-border);
+  background-color: var(--pkm-accent-soft);
+  color: var(--pkm-accent);
+  border-radius: var(--pkm-radius-lg);
   padding: 4px 9px;
   font-size: 12px;
   display: inline-flex;
@@ -311,22 +324,24 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
   gap: 5px;
   cursor: pointer;
   max-width: 100%;
+  min-width: 0;
 }
 
 .outlink-chip:hover {
-  background-color: rgba(37, 99, 235, 0.12);
-  border-color: rgba(37, 99, 235, 0.3);
+  background-color: rgba(30, 90, 110, 0.14);
+  border-color: var(--pkm-accent);
+  color: var(--pkm-accent-hover);
 }
 
 .outlink-chip.is-missing {
   border-style: dashed;
-  border-color: rgba(217, 119, 6, 0.42);
-  background-color: rgba(245, 158, 11, 0.07);
-  color: #b45309;
+  border-color: rgba(180, 105, 30, 0.38);
+  background-color: var(--pkm-amber-soft);
+  color: var(--pkm-amber);
 }
 
 .outlink-chip.is-missing:hover {
-  background-color: rgba(245, 158, 11, 0.14);
+  background-color: rgba(180, 105, 30, 0.16);
 }
 
 .outlink-icon {
@@ -335,6 +350,7 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
 }
 
 .outlink-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -343,8 +359,8 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
 .outlink-missing-tag {
   font-size: 10px;
   padding: 0 4px;
-  border-radius: 4px;
-  background-color: rgba(217, 119, 6, 0.14);
+  border-radius: var(--pkm-radius-sm);
+  background-color: rgba(180, 105, 30, 0.16);
   flex-shrink: 0;
 }
 
@@ -356,9 +372,9 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
 
 .backlink-item {
   width: 100%;
-  border: 1px solid rgba(55, 53, 47, 0.07);
-  background-color: #ffffff;
-  border-radius: 10px;
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-elevated);
+  border-radius: var(--pkm-radius-lg);
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
@@ -368,8 +384,8 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
 }
 
 .backlink-item:hover {
-  border-color: rgba(37, 99, 235, 0.25);
-  background-color: rgba(248, 250, 252, 0.9);
+  border-color: var(--pkm-accent-border);
+  background-color: var(--pkm-bg-list);
 }
 
 .backlink-item-top {
@@ -384,18 +400,19 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
   align-items: center;
   gap: 5px;
   min-width: 0;
+  flex: 1;
 }
 
 .backlink-item-icon {
   font-size: 13px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
 .backlink-item-title {
   font-size: 13px;
   font-weight: 500;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -403,18 +420,21 @@ function handleOutlinkClick(item: NoteOutlinkItem) {
 
 .backlink-item-time {
   font-size: 11px;
-  color: #9b9a97;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
 .backlink-item-excerpt {
   margin: 0;
   font-size: 12px;
-  color: #6b6a65;
+  color: var(--pkm-ink-secondary);
   line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 </style>

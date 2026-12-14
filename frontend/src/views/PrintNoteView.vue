@@ -162,7 +162,7 @@ watch(
           theme="light"
           preview-theme="github"
           :no-mermaid="true"
-          :no-prettier="true"
+          :no-echarts="true"
           :sanitize="sanitizeWikiLinks"
           class="print-md-preview"
         />
@@ -174,7 +174,7 @@ watch(
 <style scoped>
 .print-page {
   min-height: 100vh;
-  background-color: #f3f4f6;
+  background-color: var(--pkm-bg-list);
   padding-bottom: 48px;
 }
 
@@ -182,9 +182,9 @@ watch(
   position: sticky;
   top: 0;
   z-index: 20;
-  background-color: rgba(255, 255, 255, 0.94);
+  background-color: rgba(253, 253, 252, 0.94);
   backdrop-filter: blur(8px);
-  border-bottom: 1px solid rgba(55, 53, 47, 0.08);
+  border-bottom: 1px solid var(--pkm-border);
   padding: 10px 20px;
 }
 
@@ -207,7 +207,7 @@ watch(
 
 .toolbar-tip {
   font-size: 12px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
 }
 
 .print-container {
@@ -217,10 +217,10 @@ watch(
 }
 
 .print-sheet {
-  background-color: #ffffff;
-  border-radius: 16px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
+  background-color: var(--pkm-bg-paper);
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  box-shadow: var(--pkm-shadow-subtle);
   padding: 40px 48px;
 }
 
@@ -235,20 +235,21 @@ watch(
 
 .error-icon {
   font-size: 36px;
-  color: #dc2626;
+  color: var(--pkm-danger);
 }
 
 .error-title {
   margin: 0;
+  font-family: var(--pkm-font-serif);
   font-size: 20px;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
 }
 
 .error-desc {
   margin: 0;
   font-size: 14px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
 }
 
 .error-actions {
@@ -264,7 +265,7 @@ watch(
 .print-doc-header {
   padding-bottom: 16px;
   margin-bottom: 20px;
-  border-bottom: 1px solid rgba(55, 53, 47, 0.1);
+  border-bottom: 1px solid var(--pkm-border);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -272,10 +273,11 @@ watch(
 
 .print-doc-title {
   margin: 0;
+  font-family: var(--pkm-font-serif);
   font-size: 30px;
   font-weight: 700;
   line-height: 1.3;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
   word-break: break-word;
 }
 
@@ -285,7 +287,7 @@ watch(
   flex-wrap: wrap;
   gap: 8px 10px;
   font-size: 12px;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
 }
 
 .meta-chip {
@@ -293,8 +295,8 @@ watch(
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 8px;
-  background-color: #f7f7f5;
+  border-radius: var(--pkm-radius-sm);
+  background-color: var(--pkm-bg-inset);
 }
 
 .tag-dot {
@@ -308,12 +310,13 @@ watch(
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #787774;
+  color: var(--pkm-ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .print-md-preview {
-  --md-bk-color: #ffffff;
-  --md-color: #1f2329;
+  --md-bk-color: transparent;
+  --md-color: var(--pkm-ink-primary);
 }
 
 .print-md-preview :deep(.md-editor-preview-wrapper) {
@@ -323,7 +326,17 @@ watch(
 .print-md-preview :deep(.md-editor-preview) {
   font-size: 15px;
   line-height: 1.8;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
+}
+
+.print-md-preview :deep(pre),
+.print-md-preview :deep(table) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.print-md-preview :deep(a) {
+  color: var(--pkm-accent);
 }
 
 .print-md-preview :deep(.pkm-wiki-link) {
@@ -331,14 +344,14 @@ watch(
   padding: 1px 6px;
   margin: 0 1px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-sm);
   font: inherit;
   line-height: inherit;
-  color: #2563eb;
-  background-color: rgba(37, 99, 235, 0.08);
+  color: var(--pkm-accent);
+  background-color: var(--pkm-accent-soft);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .print-toolbar {
     padding: 10px 12px;
   }
@@ -354,7 +367,7 @@ watch(
 
   .print-sheet {
     padding: 22px 16px 28px;
-    border-radius: 14px;
+    border-radius: var(--pkm-radius-lg);
   }
 
   .print-doc-title {
@@ -388,6 +401,7 @@ watch(
     max-width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
+    background-color: #ffffff !important;
     border: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;

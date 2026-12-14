@@ -400,7 +400,7 @@ async function handleSave(): Promise<void> {
   <el-dialog
     :model-value="visible"
     title="AI 模型与 API 密钥配置"
-    width="min(540px, 92vw)"
+    width="min(540px, calc(100vw - 24px))"
     top="6vh"
     append-to-body
     :close-on-click-modal="!isBusy"
@@ -427,7 +427,7 @@ async function handleSave(): Promise<void> {
         <section class="key-status-row" aria-label="当前密钥状态">
           <template v-if="snapshot?.has_user_api_key">
             <el-tag size="small" type="success" effect="light">
-              当前已保存：{{ snapshot.api_key_masked }}
+              当前已保存：<code class="masked-key-code">{{ snapshot.api_key_masked }}</code>
             </el-tag>
             <span class="status-badge-note">个人密钥生效中</span>
           </template>
@@ -502,6 +502,7 @@ async function handleSave(): Promise<void> {
               v-model="form.base_url"
               clearable
               :disabled="isBusy"
+              class="mono-input"
               placeholder="留空则使用默认官方端点，例如 https://api.openai.com/v1"
             />
           </el-form-item>
@@ -512,6 +513,7 @@ async function handleSave(): Promise<void> {
                 v-model="form.llm_model"
                 clearable
                 :disabled="isBusy"
+                class="mono-input"
                 :placeholder="llmPlaceholder"
               />
             </el-form-item>
@@ -521,6 +523,7 @@ async function handleSave(): Promise<void> {
                 v-model="form.embedding_model"
                 clearable
                 :disabled="isBusy"
+                class="mono-input"
                 :placeholder="embeddingPlaceholder"
               />
             </el-form-item>
@@ -531,6 +534,7 @@ async function handleSave(): Promise<void> {
               v-model="form.vision_model"
               clearable
               :disabled="isBusy"
+              class="mono-input"
               placeholder="留空将自动复用对话模型"
             />
           </el-form-item>
@@ -616,9 +620,9 @@ async function handleSave(): Promise<void> {
 
 .ai-config-load-error {
   padding: 28px 16px;
-  border-radius: 12px;
-  background-color: #fafaf9;
-  border: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -628,13 +632,13 @@ async function handleSave(): Promise<void> {
 
 .load-error-icon {
   font-size: 28px;
-  color: #d97706;
+  color: var(--pkm-amber);
 }
 
 .load-error-text {
   margin: 0;
   font-size: 13px;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
   line-height: 1.5;
 }
 
@@ -644,14 +648,30 @@ async function handleSave(): Promise<void> {
   flex-wrap: wrap;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
-  background-color: #fafaf9;
-  border: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
+}
+
+.key-status-row :deep(.el-tag) {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.4;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.masked-key-code {
+  font-family: var(--pkm-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
 }
 
 .status-badge-note {
   font-size: 12px;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
 }
 
 .preset-section {
@@ -671,12 +691,12 @@ async function handleSave(): Promise<void> {
 .section-label {
   font-size: 13px;
   font-weight: 500;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .section-tip {
   font-size: 11px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .preset-chips-row {
@@ -686,27 +706,27 @@ async function handleSave(): Promise<void> {
 }
 
 .preset-chip {
-  border: 1px solid rgba(55, 53, 47, 0.12);
-  background-color: #fafaf9;
-  color: #5f5e58;
+  border: 1px solid var(--pkm-border-strong);
+  background-color: var(--pkm-bg-list);
+  color: var(--pkm-ink-secondary);
   font-size: 12px;
   font-weight: 500;
   padding: 5px 11px;
   border-radius: 999px;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .preset-chip:hover:not(:disabled) {
-  border-color: rgba(37, 99, 235, 0.25);
-  color: #1d4ed8;
-  background-color: rgba(37, 99, 235, 0.04);
+  border-color: var(--pkm-accent-border);
+  color: var(--pkm-accent);
+  background-color: var(--pkm-accent-soft);
 }
 
 .preset-chip.is-active {
-  background-color: rgba(37, 99, 235, 0.08);
-  border-color: rgba(37, 99, 235, 0.32);
-  color: #1d4ed8;
+  background-color: var(--pkm-active-bg);
+  border-color: var(--pkm-accent);
+  color: var(--pkm-accent);
 }
 
 .preset-chip:disabled {
@@ -717,7 +737,7 @@ async function handleSave(): Promise<void> {
 .preset-hint {
   margin: 0;
   font-size: 12px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   line-height: 1.45;
 }
 
@@ -732,15 +752,20 @@ async function handleSave(): Promise<void> {
 .ai-config-form :deep(.el-form-item__label) {
   padding-bottom: 4px;
   font-size: 13px;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
+}
+
+.mono-input :deep(.el-input__inner) {
+  font-family: var(--pkm-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .clear-key-box {
   margin-bottom: 12px;
   padding: 10px 12px;
-  border-radius: 10px;
-  background-color: #fafaf9;
-  border: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -748,8 +773,8 @@ async function handleSave(): Promise<void> {
 }
 
 .clear-key-box.is-active {
-  background-color: rgba(245, 158, 11, 0.06);
-  border-color: rgba(217, 119, 6, 0.35);
+  background-color: var(--pkm-amber-soft);
+  border-color: rgba(180, 105, 30, 0.36);
 }
 
 .clear-key-control {
@@ -761,14 +786,14 @@ async function handleSave(): Promise<void> {
 .clear-key-label {
   font-size: 13px;
   font-weight: 500;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .clear-key-warn {
   margin: 0;
   font-size: 12px;
   line-height: 1.45;
-  color: #b45309;
+  color: var(--pkm-amber);
 }
 
 .model-fields-grid {
@@ -779,7 +804,7 @@ async function handleSave(): Promise<void> {
 
 .test-result-box {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--pkm-radius-lg);
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -788,15 +813,15 @@ async function handleSave(): Promise<void> {
 }
 
 .test-result-box.is-success {
-  background-color: rgba(16, 185, 129, 0.08);
-  border: 1px solid rgba(16, 185, 129, 0.28);
-  color: #065f46;
+  background-color: var(--pkm-success-soft);
+  border: 1px solid rgba(35, 122, 87, 0.28);
+  color: var(--el-color-success-dark-2);
 }
 
 .test-result-box.is-fail {
-  background-color: rgba(239, 68, 68, 0.06);
-  border: 1px solid rgba(239, 68, 68, 0.25);
-  color: #991b1b;
+  background-color: var(--pkm-danger-soft);
+  border: 1px solid rgba(184, 59, 59, 0.28);
+  color: var(--el-color-danger-dark-2);
 }
 
 .test-result-icon {
@@ -806,11 +831,11 @@ async function handleSave(): Promise<void> {
 }
 
 .test-result-box.is-success .test-result-icon {
-  color: #059669;
+  color: var(--pkm-success);
 }
 
 .test-result-box.is-fail .test-result-icon {
-  color: #dc2626;
+  color: var(--pkm-danger);
 }
 
 .test-result-content {
@@ -827,6 +852,8 @@ async function handleSave(): Promise<void> {
 }
 
 .test-result-meta {
+  font-family: var(--pkm-font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 500;
   font-size: 12px;
   opacity: 0.9;
@@ -855,7 +882,7 @@ async function handleSave(): Promise<void> {
   margin-left: 0;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .ai-config-body {
     max-height: min(60dvh, 480px);
   }

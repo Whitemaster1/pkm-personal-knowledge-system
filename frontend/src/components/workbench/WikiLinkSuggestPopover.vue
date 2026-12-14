@@ -98,16 +98,15 @@ watch(
 .wiki-suggest-popover {
   position: fixed;
   z-index: 20500;
-  border-radius: 12px;
-  background-color: #ffffff;
-  border: 1px solid rgba(55, 53, 47, 0.12);
-  box-shadow:
-    0 10px 30px rgba(15, 23, 42, 0.12),
-    0 2px 8px rgba(15, 23, 42, 0.06);
+  max-width: calc(100vw - 16px);
+  border-radius: var(--pkm-radius-xl);
+  background-color: var(--pkm-bg-elevated);
+  border: 1px solid var(--pkm-border-strong);
+  box-shadow: var(--pkm-shadow-overlay);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
 }
 
 .wiki-suggest-header {
@@ -115,10 +114,10 @@ watch(
   align-items: center;
   gap: 6px;
   padding: 7px 10px 6px;
-  border-bottom: 1px solid rgba(55, 53, 47, 0.06);
-  background-color: #fafaf9;
+  border-bottom: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   font-size: 11px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
 }
 
 .wiki-suggest-label {
@@ -130,7 +129,7 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
 }
 
 .wiki-suggest-list {
@@ -149,7 +148,7 @@ watch(
   gap: 6px;
   padding: 10px 10px;
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   line-height: 1.45;
 }
 
@@ -157,31 +156,32 @@ watch(
   width: 100%;
   border: none;
   background: transparent;
-  border-radius: 8px;
+  border-radius: var(--pkm-radius-md);
   padding: 7px 9px;
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
   cursor: pointer;
   text-align: left;
 }
 
 .wiki-suggest-item:hover,
 .wiki-suggest-item.is-active {
-  background-color: rgba(37, 99, 235, 0.08);
-  color: #1d4ed8;
+  background-color: var(--pkm-accent-soft);
+  color: var(--pkm-accent);
 }
 
 .wiki-suggest-item-icon {
   font-size: 14px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
+.wiki-suggest-item:hover .wiki-suggest-item-icon,
 .wiki-suggest-item.is-active .wiki-suggest-item-icon {
-  color: #2563eb;
+  color: var(--pkm-accent);
 }
 
 .wiki-suggest-item-title {
@@ -196,11 +196,12 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 5px 10px;
-  border-top: 1px solid rgba(55, 53, 47, 0.06);
-  background-color: #fafaf9;
+  border-top: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   font-size: 11px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
 }
 </style>

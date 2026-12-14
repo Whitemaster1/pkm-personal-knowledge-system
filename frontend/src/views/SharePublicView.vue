@@ -362,7 +362,7 @@ watch(
       <header class="public-topbar">
         <div class="brand-group">
           <span class="brand-badge" aria-hidden="true">P</span>
-          <span class="brand-title">PKM · 公开分享</span>
+          <span class="brand-title">青石书房 公开分享</span>
         </div>
 
         <el-button size="small" plain @click="handleGoHome">
@@ -514,7 +514,7 @@ watch(
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  background-color: #f3f4f6;
+  background-color: var(--pkm-bg-list);
   padding: 20px 16px 40px;
 }
 
@@ -548,9 +548,10 @@ watch(
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
-  background-color: #2f2e2a;
-  color: #ffffff;
+  border-radius: var(--pkm-radius-md);
+  background-color: var(--pkm-accent);
+  color: var(--pkm-bg-paper);
+  font-family: var(--pkm-font-mono);
   font-size: 13px;
   font-weight: 700;
   flex-shrink: 0;
@@ -559,15 +560,15 @@ watch(
 .brand-title {
   font-size: 13px;
   font-weight: 600;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
 }
 
 .paper-card {
   width: 100%;
-  background-color: #ffffff;
-  border-radius: 16px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
+  background-color: var(--pkm-bg-paper);
+  border-radius: var(--pkm-radius-xl);
+  border: 1px solid var(--pkm-border);
+  box-shadow: var(--pkm-shadow-subtle);
 }
 
 .state-card {
@@ -585,22 +586,23 @@ watch(
 
 .state-icon {
   font-size: 36px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
 }
 
 .state-icon.is-warn {
-  color: #d97706;
+  color: var(--pkm-amber);
 }
 
 .state-icon.is-danger {
-  color: #dc2626;
+  color: var(--pkm-danger);
 }
 
 .state-title {
   margin: 0;
+  font-family: var(--pkm-font-serif);
   font-size: 20px;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
 }
 
 .state-desc {
@@ -608,7 +610,7 @@ watch(
   max-width: 440px;
   font-size: 14px;
   line-height: 1.65;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
 }
 
 /* 密码门禁卡片 */
@@ -628,18 +630,19 @@ watch(
   align-self: flex-start;
   padding: 4px 10px;
   border-radius: 999px;
-  background-color: rgba(217, 119, 6, 0.1);
-  color: #b45309;
+  background-color: var(--pkm-amber-soft);
+  color: var(--pkm-amber);
   font-size: 12px;
   font-weight: 500;
 }
 
 .gate-title {
   margin: 0;
+  font-family: var(--pkm-font-serif);
   font-size: 22px;
   font-weight: 700;
   line-height: 1.35;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
   word-break: break-word;
 }
 
@@ -649,7 +652,8 @@ watch(
   flex-wrap: wrap;
   gap: 8px 14px;
   font-size: 13px;
-  color: #787774;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-secondary);
 }
 
 .gate-form {
@@ -662,7 +666,7 @@ watch(
 .gate-error {
   margin: 0;
   font-size: 13px;
-  color: #dc2626;
+  color: var(--pkm-danger);
 }
 
 .gate-submit-btn {
@@ -677,7 +681,7 @@ watch(
 .doc-header {
   padding-bottom: 18px;
   margin-bottom: 22px;
-  border-bottom: 1px solid rgba(55, 53, 47, 0.08);
+  border-bottom: 1px solid var(--pkm-border);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -685,11 +689,12 @@ watch(
 
 .doc-title {
   margin: 0;
+  font-family: var(--pkm-font-serif);
   font-size: 30px;
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: -0.015em;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
   word-break: break-word;
 }
 
@@ -699,7 +704,8 @@ watch(
   flex-wrap: wrap;
   gap: 8px 12px;
   font-size: 12px;
-  color: #787774;
+  font-variant-numeric: tabular-nums;
+  color: var(--pkm-ink-secondary);
 }
 
 .meta-item {
@@ -713,9 +719,9 @@ watch(
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 8px;
-  background-color: #f7f7f5;
-  color: #5f5e58;
+  border-radius: var(--pkm-radius-sm);
+  background-color: var(--pkm-bg-inset);
+  color: var(--pkm-ink-secondary);
   font-size: 12px;
 }
 
@@ -729,7 +735,7 @@ watch(
 .empty-content-tip {
   margin: 20px 0;
   font-size: 14px;
-  color: #9b9a97;
+  color: var(--pkm-ink-muted);
   text-align: center;
 }
 
@@ -738,7 +744,7 @@ watch(
   min-width: 0;
   font-size: 15px;
   line-height: 1.8;
-  color: #2f3136;
+  color: var(--pkm-ink-regular);
   word-break: break-word;
 }
 
@@ -749,7 +755,7 @@ watch(
   margin: 1.35em 0 0.6em;
   font-weight: 650;
   line-height: 1.35;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
 }
 
 .share-markdown-body :deep(h1:first-child),
@@ -763,13 +769,13 @@ watch(
 .share-markdown-body :deep(h1) {
   font-size: 1.65em;
   padding-bottom: 0.3em;
-  border-bottom: 1px solid rgba(55, 53, 47, 0.08);
+  border-bottom: 1px solid var(--pkm-border);
 }
 
 .share-markdown-body :deep(h2) {
   font-size: 1.38em;
   padding-bottom: 0.25em;
-  border-bottom: 1px solid rgba(55, 53, 47, 0.06);
+  border-bottom: 1px solid var(--pkm-border);
 }
 
 .share-markdown-body :deep(h3) {
@@ -787,6 +793,15 @@ watch(
 
 .share-markdown-body :deep(p:last-child) {
   margin-bottom: 0;
+}
+
+.share-markdown-body :deep(a) {
+  color: var(--pkm-accent);
+  text-underline-offset: 2px;
+}
+
+.share-markdown-body :deep(a:hover) {
+  color: var(--pkm-accent-hover);
 }
 
 .share-markdown-body :deep(ul),
@@ -820,20 +835,26 @@ watch(
 .share-markdown-body :deep(hr) {
   margin: 1.6em 0;
   border: none;
-  border-top: 1px solid rgba(55, 53, 47, 0.12);
+  border-top: 1px solid var(--pkm-border-strong);
 }
 
 .share-markdown-body :deep(pre) {
   max-width: 100%;
   overflow-x: auto;
   padding: 14px 16px;
-  border-radius: 12px;
-  background-color: #f6f8fa;
-  border: 1px solid rgba(55, 53, 47, 0.08);
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-bg-list);
+  border: 1px solid var(--pkm-border);
 }
 
 .share-markdown-body :deep(code) {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--pkm-font-mono);
+}
+
+.share-markdown-body :deep(:not(pre) > code) {
+  background-color: var(--pkm-bg-inset);
+  padding: 0.15em 0.4em;
+  border-radius: var(--pkm-radius-sm);
 }
 
 .share-markdown-body :deep(table) {
@@ -846,32 +867,32 @@ watch(
 
 .share-markdown-body :deep(th),
 .share-markdown-body :deep(td) {
-  border: 1px solid rgba(55, 53, 47, 0.14);
+  border: 1px solid var(--pkm-border-strong);
   padding: 6px 12px;
 }
 
 .share-markdown-body :deep(blockquote) {
   margin: 14px 0;
   padding: 6px 14px;
-  border-left: 3px solid rgba(55, 53, 47, 0.22);
-  background-color: #fafaf9;
-  color: #5f5e58;
-  border-radius: 0 8px 8px 0;
+  border-left: 3px solid var(--pkm-accent-border);
+  background-color: var(--pkm-bg-list);
+  color: var(--pkm-ink-secondary);
+  border-radius: 0 var(--pkm-radius-md) var(--pkm-radius-md) 0;
 }
 
 .share-markdown-body :deep(img) {
   max-width: 100%;
   height: auto;
-  border-radius: 10px;
+  border-radius: var(--pkm-radius-md);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .public-share-page {
     padding: 12px 10px 28px;
   }
 
   .paper-card {
-    border-radius: 14px;
+    border-radius: var(--pkm-radius-lg);
   }
 
   .doc-paper {

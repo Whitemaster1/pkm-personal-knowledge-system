@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, useRouter } from "vue-router";
 import type { CategoryTreeNode } from "@/api/categories";
 import CategoryFormDialog from "@/components/workbench/CategoryFormDialog.vue";
 import NoteEditorPanel from "@/components/workbench/NoteEditorPanel.vue";
+import NoteListPanel from "@/components/workbench/NoteListPanel.vue";
 import SidebarNav from "@/components/workbench/SidebarNav.vue";
 import SystemStatusDialog from "@/components/workbench/SystemStatusDialog.vue";
 import TagManagerDialog from "@/components/workbench/TagManagerDialog.vue";
@@ -21,6 +22,7 @@ const notesStore = useNotesStore();
 
 const isMobile = ref(false);
 const sidebarCollapsed = ref(false);
+const listCollapsed = ref(false);
 const mobileDrawerOpen = ref(false);
 let mediaQuery: MediaQueryList | null = null;
 let isUnmounted = false;
@@ -61,7 +63,7 @@ const breadcrumb = computed(() => {
 });
 
 function updateBreakpoint() {
-  isMobile.value = mediaQuery ? mediaQuery.matches : window.innerWidth < 768;
+  isMobile.value = mediaQuery ? mediaQuery.matches : window.innerWidth < 900;
   if (!isMobile.value) {
     mobileDrawerOpen.value = false;
   }
@@ -97,7 +99,7 @@ async function initWorkbench() {
 }
 
 onMounted(() => {
-  mediaQuery = window.matchMedia("(max-width: 767px)");
+  mediaQuery = window.matchMedia("(max-width: 899px)");
   updateBreakpoint();
   mediaQuery.addEventListener("change", updateBreakpoint);
   window.addEventListener("beforeunload", handleBeforeUnload);
@@ -129,6 +131,25 @@ function handleCollapseSidebar() {
     mobileDrawerOpen.value = false;
   } else {
     sidebarCollapsed.value = true;
+  }
+}
+
+function handleToggleListPane() {
+  if (isMobile.value) {
+    notesStore.mobileTab = notesStore.mobileTab === "editor" ? "list" : "editor";
+  } else {
+    listCollapsed.value = !listCollapsed.value;
+  }
+}
+
+function handleBackToList() {
+  notesStore.mobileTab = "list";
+}
+
+function handleSelectFilter() {
+  if (isMobile.value) {
+    mobileDrawerOpen.value = false;
+    notesStore.mobileTab = "list";
   }
 }
 
@@ -168,6 +189,7 @@ async function handleSelectNote(id: number) {
   const ok = await notesStore.selectNote(id);
   if (ok && isMobile.value) {
     mobileDrawerOpen.value = false;
+    notesStore.mobileTab = "editor";
   }
 }
 
@@ -175,6 +197,7 @@ async function handleCreateNote() {
   const ok = await notesStore.createNewNote();
   if (ok && isMobile.value) {
     mobileDrawerOpen.value = false;
+    notesStore.mobileTab = "editor";
   }
 }
 
@@ -201,6 +224,9 @@ async function handleLogout() {
     :is-mobile="isMobile"
     :sidebar-collapsed="sidebarCollapsed"
     :mobile-drawer-open="mobileDrawerOpen"
+    :has-list-pane="true"
+    :list-collapsed="listCollapsed"
+    :mobile-active-pane="notesStore.mobileTab === 'editor' ? 'editor' : 'list'"
     @close-mobile-drawer="mobileDrawerOpen = false"
   >
     <template #sidebar>
@@ -209,6 +235,8 @@ async function handleLogout() {
         :display-name="authStore.displayName"
         :health-status="healthStatus"
         :health-loading="appStore.healthLoading"
+        :hide-note-list="true"
+        @select-filter="handleSelectFilter"
         @select-note="handleSelectNote"
         @create-note="handleCreateNote"
         @collapse-sidebar="handleCollapseSidebar"
@@ -220,13 +248,30 @@ async function handleLogout() {
       />
     </template>
 
+    <template #list>
+      <NoteListPanel
+        :show-ai-status="showAiStatus"
+        :is-mobile="isMobile"
+        :sidebar-collapsed="sidebarCollapsed"
+        @select-note="handleSelectNote"
+        @create-note="handleCreateNote"
+        @open-mobile-drawer="mobileDrawerOpen = true"
+        @expand-sidebar="sidebarCollapsed = false"
+      />
+    </template>
+
     <template #editor>
       <NoteEditorPanel
         :show-ai-status="showAiStatus"
         :is-mobile="isMobile"
         :sidebar-collapsed="sidebarCollapsed"
+        :list-collapsed="listCollapsed"
+        :has-list-pane="true"
         :breadcrumb="breadcrumb"
         @toggle-sidebar="handleToggleSidebar"
+        @toggle-list-pane="handleToggleListPane"
+        @open-mobile-drawer="mobileDrawerOpen = true"
+        @back-to-list="handleBackToList"
         @create-note="handleCreateNote"
       />
     </template>

@@ -297,7 +297,7 @@ function handleOpenCreatedNote() {
   <el-dialog
     :model-value="visible"
     :title="ocrResult ? '识图创建成功' : '拍照识图新建笔记'"
-    :width="isMobile ? '94vw' : 'min(520px, 92vw)'"
+    width="min(520px, calc(100vw - 24px))"
     append-to-body
     :close-on-click-modal="!submitting"
     :close-on-press-escape="!submitting"
@@ -546,9 +546,9 @@ function handleOpenCreatedNote() {
 .capture-dropzone {
   min-height: 148px;
   padding: 20px 16px;
-  border-radius: 14px;
-  border: 1.5px dashed rgba(55, 53, 47, 0.22);
-  background-color: #fafaf9;
+  border-radius: var(--pkm-radius-lg);
+  border: 1.5px dashed var(--pkm-border-strong);
+  background-color: var(--pkm-bg-list);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -556,21 +556,21 @@ function handleOpenCreatedNote() {
   text-align: center;
   gap: 8px;
   cursor: pointer;
-  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 
 .capture-dropzone:hover,
 .capture-dropzone.is-drag-over {
-  border-color: #2563eb;
-  background-color: rgba(37, 99, 235, 0.04);
+  border-color: var(--pkm-accent);
+  background-color: var(--pkm-accent-soft);
 }
 
 .dropzone-icon-wrap {
   width: 44px;
   height: 44px;
-  border-radius: 12px;
-  background-color: rgba(37, 99, 235, 0.1);
-  color: #2563eb;
+  border-radius: var(--pkm-radius-lg);
+  background-color: var(--pkm-accent-soft);
+  color: var(--pkm-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -583,19 +583,19 @@ function handleOpenCreatedNote() {
 .dropzone-title {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
 }
 
 .dropzone-subtitle {
   font-size: 12px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   line-height: 1.5;
 }
 
 .capture-preview-card {
-  border-radius: 14px;
-  border: 1px solid rgba(55, 53, 47, 0.1);
-  background-color: #fafaf9;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -604,9 +604,9 @@ function handleOpenCreatedNote() {
 
 .preview-image-wrap {
   width: 100%;
-  border-radius: 10px;
-  background-color: #ffffff;
-  border: 1px solid rgba(55, 53, 47, 0.07);
+  border-radius: var(--pkm-radius-md);
+  background-color: var(--pkm-bg-elevated);
+  border: 1px solid var(--pkm-border);
   padding: 8px;
   display: flex;
   align-items: center;
@@ -618,7 +618,7 @@ function handleOpenCreatedNote() {
   max-width: 100%;
   max-height: 220px;
   object-fit: contain;
-  border-radius: 6px;
+  border-radius: var(--pkm-radius-sm);
 }
 
 .preview-meta-row {
@@ -638,22 +638,24 @@ function handleOpenCreatedNote() {
 }
 
 .preview-file-icon {
-  color: #6b6a65;
+  color: var(--pkm-ink-secondary);
   flex-shrink: 0;
 }
 
 .preview-file-name {
   font-size: 13px;
   font-weight: 500;
-  color: #37352f;
+  color: var(--pkm-ink-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .preview-file-size {
+  font-family: var(--pkm-font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
@@ -665,36 +667,48 @@ function handleOpenCreatedNote() {
 }
 
 .vision-option-box {
-  border-radius: 12px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #fafaf9;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
+.vision-option-box :deep(.el-checkbox) {
+  height: auto;
+  align-items: flex-start;
+  white-space: normal;
+}
+
+.vision-option-box :deep(.el-checkbox__label) {
+  white-space: normal;
+  line-height: 1.4;
+}
+
 .vision-checkbox-label {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
   font-size: 13px;
   font-weight: 500;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
 }
 
 .vision-hint {
   margin: 0;
   padding-left: 22px;
   font-size: 12px;
-  color: #787774;
+  color: var(--pkm-ink-secondary);
   line-height: 1.5;
 }
 
 .advanced-section {
-  border-radius: 12px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #ffffff;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-paper);
   overflow: hidden;
 }
 
@@ -708,25 +722,25 @@ function handleOpenCreatedNote() {
   gap: 6px;
   font-size: 12px;
   font-weight: 500;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
   cursor: pointer;
   text-align: left;
 }
 
 .advanced-toggle-btn:hover:not(:disabled) {
-  background-color: rgba(55, 53, 47, 0.04);
-  color: #1f2329;
+  background-color: var(--pkm-hover-bg);
+  color: var(--pkm-ink-primary);
 }
 
 .advanced-arrow {
   font-size: 12px;
-  color: #8f8e88;
+  color: var(--pkm-ink-muted);
   flex-shrink: 0;
 }
 
 .advanced-fields {
   padding: 4px 12px 12px;
-  border-top: 1px solid rgba(55, 53, 47, 0.06);
+  border-top: 1px solid var(--pkm-border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -740,7 +754,7 @@ function handleOpenCreatedNote() {
 
 .advanced-label {
   font-size: 12px;
-  color: #6b6a65;
+  color: var(--pkm-ink-secondary);
 }
 
 .advanced-tree-select {
@@ -748,9 +762,11 @@ function handleOpenCreatedNote() {
 }
 
 .ocr-result-card {
-  border-radius: 12px;
-  border: 1px solid rgba(55, 53, 47, 0.08);
-  background-color: #fafaf9;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--pkm-radius-lg);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-list);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -758,23 +774,37 @@ function handleOpenCreatedNote() {
 }
 
 .ocr-result-header {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .ocr-result-status {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ocr-result-status > span {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ocr-success-icon {
   font-size: 16px;
-  color: #10b981;
+  color: var(--pkm-success);
   flex-shrink: 0;
 }
 
@@ -788,25 +818,39 @@ function handleOpenCreatedNote() {
 .ocr-conf-pill {
   padding: 2px 8px;
   border-radius: 999px;
-  background-color: rgba(55, 53, 47, 0.07);
+  background-color: var(--pkm-bg-inset);
+  font-family: var(--pkm-font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
 }
 
 .ocr-upgrade-reason {
   margin: 0;
   font-size: 12px;
-  color: #5f5e58;
+  color: var(--pkm-ink-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ocr-warning-alert {
-  border-radius: 10px;
+  border-radius: var(--pkm-radius-md);
+}
+
+.ocr-warning-alert :deep(.el-alert__content),
+.ocr-warning-alert :deep(.el-alert__title) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ocr-note-preview {
-  border-radius: 10px;
-  border: 1px solid rgba(55, 53, 47, 0.07);
-  background-color: #ffffff;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--pkm-radius-md);
+  border: 1px solid var(--pkm-border);
+  background-color: var(--pkm-bg-paper);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -814,15 +858,20 @@ function handleOpenCreatedNote() {
 }
 
 .ocr-note-title {
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--pkm-font-serif);
   font-size: 14px;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--pkm-ink-primary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ocr-note-excerpt {
   margin: 0;
   font-size: 12px;
-  color: #6b6a65;
+  color: var(--pkm-ink-secondary);
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
@@ -840,7 +889,7 @@ function handleOpenCreatedNote() {
   margin-left: 0;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .capture-dropzone {
     min-height: 132px;
     padding: 16px 12px;

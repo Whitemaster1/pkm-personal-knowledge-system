@@ -99,7 +99,7 @@ async function handleSubmit() {
   <el-dialog
     :model-value="visible"
     :title="dialogTitle"
-    width="min(440px, 92vw)"
+    width="min(440px, calc(100vw - 24px))"
     @update:model-value="emit('update:visible', $event)"
   >
     <el-alert
@@ -111,7 +111,7 @@ async function handleSubmit() {
       class="form-alert"
     />
 
-    <el-form label-position="top" @submit.prevent="handleSubmit">
+    <el-form label-position="top" class="category-form" @submit.prevent="handleSubmit">
       <el-form-item label="分类名称" required>
         <el-input
           v-model="form.name"
@@ -143,10 +143,12 @@ async function handleSubmit() {
     </el-form>
 
     <template #footer>
-      <el-button @click="emit('update:visible', false)">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">
-        {{ isEditing ? "保存修改" : "确认创建" }}
-      </el-button>
+      <div class="category-dialog-footer">
+        <el-button @click="emit('update:visible', false)">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="handleSubmit">
+          {{ isEditing ? "保存修改" : "确认创建" }}
+        </el-button>
+      </div>
     </template>
   </el-dialog>
 </template>
@@ -154,5 +156,40 @@ async function handleSubmit() {
 <style scoped>
 .form-alert {
   margin-bottom: 14px;
+}
+
+.category-form :deep(.el-form-item__label) {
+  color: var(--pkm-ink-primary);
+}
+
+.category-form :deep(.el-input__count),
+.category-form :deep(.el-input-number input) {
+  font-variant-numeric: tabular-nums;
+}
+
+.category-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.category-dialog-footer :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+@media (max-width: 899px) {
+  .category-form :deep(.el-input-number) {
+    max-width: 100%;
+  }
+
+  .category-dialog-footer {
+    justify-content: stretch;
+  }
+
+  .category-dialog-footer :deep(.el-button) {
+    flex: 1 1 auto;
+  }
 }
 </style>
